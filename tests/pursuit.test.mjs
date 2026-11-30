@@ -1,0 +1,8 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {updatePursuit} from '../lib/pursuit.mjs';
+import {current} from '../lib/life.mjs';
+const now=1000000,at={lat:37.42,lng:-122.17},event={id:'seeking',key:'walk',source:'ai-decision',seekPeerId:'friend',startAt:now-60000,endAt:now+3600000,origin:at,destination:at,place:'coho',label:'Heading to friend'};
+test('cloud steering follows a moved consenting peer while keeping the original timeout',()=>{const peer={id:'friend',position:{lat:37.424,lng:-122.17},place:'white'},r=updatePursuit({position:at},event,[peer],now);assert.equal(r.event.destination,peer.position);assert.equal(r.event.origin,at);assert.equal(r.event.place,'white');assert.equal(r.event.pursuitDeadline,event.startAt+12*60000);assert.equal(r.event.startAt,now);assert.equal(updatePursuit({position:peer.position},r.event,[peer],now+60000),null);});
+test('private, blocked, stopped or unavailable peers and overdue pursuits stop waiting at stale coordinates',()=>{const cancelled=updatePursuit({position:at},event,[],now);assert(cancelled.abandon);assert.equal(cancelled.event.destination,at);assert.equal(cancelled.event.endAt,event.startAt+10*60000);assert.equal(cancelled.event.seekPeerId,null);const peer={id:'friend',position:{lat:37.424,lng:-122.17}};assert(updatePursuit({position:at},event,[peer],event.startAt+12*60000).abandon);assert.equal(updatePursuit({position:at},{...event,seekPeerId:null},[],now),null);});
+test('arrival cannot falsely claim continuing transit or chatting',()=>{const a=current({uid:'fixture',profile:{language:'zh'},control:{mode:'schedule'},life_state:{event}},now);assert(!a.transit);assert.equal(a.label,'在附近看看');assert(a.reason.includes('已经到达'));});

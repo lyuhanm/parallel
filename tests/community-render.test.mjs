@@ -1,0 +1,8 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const window={ParallelAuth:{ready:true}};const code=readFileSync(new URL('../public/v9.js',import.meta.url),'utf8'),context={window,backend:{authenticated:true},state:{profile:{discoverable:true}},v9Me:()=> 'owner',tr:(zh)=>zh,lifeNow:()=>({place:'home'}),esc:String,v9community:{nearby:[],inbox:[{id:'saved-chat',other:{name:'Saved friend'},last:{text:'Saved message'}}]},v9store:{status:{history:'ready',world:'error'}},v10FriendControls:()=>'',v9Meetings:()=>''};vm.createContext(context);vm.runInContext(code.slice(code.indexOf('function v16Portrait')),context);
+for(const [start,end]of [['function v9Nearby','\nfunction v9Live'],['renderFriends=function','\nlet v10'],['function v15HistoryNotice','\nasync function v9Sync']]){vm.runInContext(code.slice(code.indexOf(start),code.indexOf(end,code.indexOf(start))),context);}
+test('a world synchronization failure displays an error alongside existing saved conversations',()=>{const html=context.renderFriends();assert(html.includes('世界同步暂未完成'));assert(html.includes('Saved friend'));assert(html.includes('Saved message'));assert(!html.includes('这个账号还没有保存的对话'));});
+test('a pending history request shows loading rather than claiming all records are gone',()=>{context.v9community.inbox=[];context.v9store.status.history='loading';const html=context.renderFriends();assert(html.includes('正在读取历史相遇与聊天'));assert(!html.includes('这个账号还没有保存的对话'));context.v9store.status.world='ready';assert(context.v9Nearby().includes('你在 EVGR 私人房间休息'));assert(context.v9Nearby().includes('</div></section>'));});

@@ -1,0 +1,7 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {remember,choosePossibility} from '../lib/social-memory.mjs';
+import '../public/character.js';
+test('long-term memory contains only source quotes and stays bounded across meetings',()=>{const rows=Array.from({length:40},(_,i)=>({id:'m'+i,sender:i%2?'one':'two',text:'I think '+i+' because this is an actual shared preference.',created:new Date(100000+i).toISOString()})),result=remember(remember([],rows.slice(0,20)),rows.slice(20));assert.equal(result.length,12);for(const r of result)assert.equal(r.quote,rows.find(m=>m.id===r.id).text);assert(result.some(x=>x.id==='m39'));assert.equal(new Set(result.map(x=>x.id)).size,result.length);});
+test('new actions come from arbitrary model-generated text and repeated activities get less weight',()=>{const options=[{scene:'hobby',label:'Invent a moonlight origami exchange',reason:'paper and ideas'},{scene:'walk',label:'walking toward coffee',reason:'walking toward coffee'}];assert.equal(choosePossibility(options,['walking toward coffee'],()=>.90).label,options[0].label);assert.throws(()=>choosePossibility([{scene:'invalid',label:'not renderable'}],[]));});
+test('the character faces forward for every walking direction, including the turning automatic path',()=>{for(let t=0;t<100;t+=.1){const dx=Math.sin(t),dz=Math.cos(t),yaw=ParallelCharacter.heading(dx,dz);assert(Math.sin(yaw)*dx+Math.cos(yaw)*dz>.999999);}assert.equal(ParallelCharacter.heading(0,0),null);});

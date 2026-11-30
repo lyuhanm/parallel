@@ -1,0 +1,6 @@
+.env*
+.vercel/
+node_modules/
+data/
+*.sqlite*
+*.zip

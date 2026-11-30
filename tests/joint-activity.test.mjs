@@ -1,0 +1,7 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {jointAction} from '../lib/joint-activity.mjs';
+import {resolveScene} from '../lib/scene-context.mjs';
+const places=[{id:'coho',name:'CoHo',lat:37.42,lng:-122.17}],messages=[{id:'invite',sender:'a',text:'Want to watch a film here now?'},{id:'yes',sender:'b',text:'Sure, I have time.'}],plan={jointActivity:{label:'A quiet film together',scene:'hobby',setting:'cinema',place:'coho',minutes:30,evidenceMessageIds:['invite','yes']}};
+test('only a grounded two-sided acceptance can turn conversation into an actual joint activity',()=>{assert.equal(jointAction(plan,messages,['a','b'],places).setting,'cinema');for(const ids of [['invite'],['invite','invented']])assert.equal(jointAction({jointActivity:{...plan.jointActivity,evidenceMessageIds:ids}},messages,['a','b'],places),null);assert.equal(jointAction({jointActivity:{...plan.jointActivity,place:'home'}},messages,['a','b'],places),null);});
+test('walk to a shared screening first; only render a screening lounge on arrival',()=>{const a={id:'joint',source:'shared-activity',setting:'cinema',key:'hobby',place:'coho',position:places[0],transit:true,endAt:2000};let s=resolveScene({uid:'a',activity:a,places,now:1000});assert.equal(s.kind,'walk');assert.equal(s.environment,'garden');s=resolveScene({uid:'a',activity:{...a,transit:false},places,now:1000});assert.equal(s.environment,'cinema');assert.equal(s.kind,'movie');assert.equal(a.key,'hobby');assert(!s.chatting);});

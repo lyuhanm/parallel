@@ -1,0 +1,33 @@
+{
+  "id": "./",
+  "name": "Parallel · 校园平行人生",
+  "short_name": "Parallel",
+  "description": "另一个你，在斯坦福遇见世界。",
+  "lang": "zh-CN",
+  "start_url": "./#world",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#fafaf5",
+  "theme_color": "#687c57",
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -1,0 +1,186 @@
+{
+  "source": "OpenFreeMap Liberty / OpenMapTiles / OpenStreetMap / Noto Sans",
+  "license": "OpenStreetMap ODbL 1.0; OpenMapTiles BSD 3-Clause and CC-BY 4.0; Noto Sans SIL OFL 1.1",
+  "retrievedAt": "2026-10-16",
+  "globalDetailedTiles": [
+    "https://tiles.openfreemap.org/planet/20261011_080001_pt/{z}/{x}/{y}.pbf"
+  ],
+  "files": [
+    {
+      "path": "world/tiles/0/0/0.pbf",
+      "bytes": 80887,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/0/0/0.pbf"
+    },
+    {
+      "path": "world/tiles/1/0/0.pbf",
+      "bytes": 199475,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/1/0/0.pbf"
+    },
+    {
+      "path": "world/tiles/1/0/1.pbf",
+      "bytes": 193370,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/1/0/1.pbf"
+    },
+    {
+      "path": "world/tiles/1/1/0.pbf",
+      "bytes": 223249,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/1/1/0.pbf"
+    },
+    {
+      "path": "world/tiles/1/1/1.pbf",
+      "bytes": 195493,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/1/1/1.pbf"
+    },
+    {
+      "path": "world/tiles/2/0/0.pbf",
+      "bytes": 441548,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/2/0/0.pbf"
+    },
+    {
+      "path": "world/tiles/2/0/1.pbf",
+      "bytes": 659435,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/2/0/1.pbf"
+    },
+    {
+      "path": "world/tiles/2/0/2.pbf",
+      "bytes": 635177,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/2/0/2.pbf"
+    },
+    {
+      "path": "world/tiles/2/0/3.pbf",
+      "bytes": 211969,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/2/0/3.pbf"
+    },
+    {
+      "path": "world/tiles/2/1/0.pbf",
+      "bytes": 1083038,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/2/1/0.pbf"
+    },
+    {
+      "path": "world/tiles/2/1/1.pbf",
+      "bytes": 1296979,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/2/1/1.pbf"
+    },
+    {
+      "path": "world/tiles/2/1/2.pbf",
+      "bytes": 1276263,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/2/1/2.pbf"
+    },
+    {
+      "path": "world/tiles/2/1/3.pbf",
+      "bytes": 210039,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/2/1/3.pbf"
+    },
+    {
+      "path": "world/tiles/2/2/0.pbf",
+      "bytes": 1224697,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/2/2/0.pbf"
+    },
+    {
+      "path": "world/tiles/2/2/1.pbf",
+      "bytes": 1562395,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/2/2/1.pbf"
+    },
+    {
+      "path": "world/tiles/2/2/2.pbf",
+      "bytes": 1506838,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/2/2/2.pbf"
+    },
+    {
+      "path": "world/tiles/2/2/3.pbf",
+      "bytes": 287945,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/2/2/3.pbf"
+    },
+    {
+      "path": "world/tiles/2/3/0.pbf",
+      "bytes": 1141780,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/2/3/0.pbf"
+    },
+    {
+      "path": "world/tiles/2/3/1.pbf",
+      "bytes": 1331392,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/2/3/1.pbf"
+    },
+    {
+      "path": "world/tiles/2/3/2.pbf",
+      "bytes": 1310201,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/2/3/2.pbf"
+    },
+    {
+      "path": "world/tiles/2/3/3.pbf",
+      "bytes": 173578,
+      "source": "https://tiles.openfreemap.org/planet/20261011_080001_pt/2/3/3.pbf"
+    },
+    {
+      "path": "fonts/regular/0-255.pbf",
+      "bytes": 76580,
+      "source": "https://tiles.openfreemap.org/fonts/Noto%20Sans%20Regular/0-255.pbf"
+    },
+    {
+      "path": "fonts/regular/256-511.pbf",
+      "bytes": 127219,
+      "source": "https://tiles.openfreemap.org/fonts/Noto%20Sans%20Regular/256-511.pbf"
+    },
+    {
+      "path": "fonts/regular/8192-8447.pbf",
+      "bytes": 34070,
+      "source": "https://tiles.openfreemap.org/fonts/Noto%20Sans%20Regular/8192-8447.pbf"
+    },
+    {
+      "path": "fonts/bold/0-255.pbf",
+      "bytes": 81170,
+      "source": "https://tiles.openfreemap.org/fonts/Noto%20Sans%20Bold/0-255.pbf"
+    },
+    {
+      "path": "fonts/bold/256-511.pbf",
+      "bytes": 134545,
+      "source": "https://tiles.openfreemap.org/fonts/Noto%20Sans%20Bold/256-511.pbf"
+    },
+    {
+      "path": "fonts/bold/8192-8447.pbf",
+      "bytes": 35678,
+      "source": "https://tiles.openfreemap.org/fonts/Noto%20Sans%20Bold/8192-8447.pbf"
+    },
+    {
+      "path": "fonts/italic/0-255.pbf",
+      "bytes": 79907,
+      "source": "https://tiles.openfreemap.org/fonts/Noto%20Sans%20Italic/0-255.pbf"
+    },
+    {
+      "path": "fonts/italic/256-511.pbf",
+      "bytes": 132406,
+      "source": "https://tiles.openfreemap.org/fonts/Noto%20Sans%20Italic/256-511.pbf"
+    },
+    {
+      "path": "fonts/italic/8192-8447.pbf",
+      "bytes": 34787,
+      "source": "https://tiles.openfreemap.org/fonts/Noto%20Sans%20Italic/8192-8447.pbf"
+    },
+    {
+      "path": "world/sprite.json",
+      "bytes": 27737,
+      "source": "https://tiles.openfreemap.org/sprites/ofm_f384/ofm.json"
+    },
+    {
+      "path": "world/sprite.png",
+      "bytes": 49454,
+      "source": "https://tiles.openfreemap.org/sprites/ofm_f384/ofm.png"
+    },
+    {
+      "path": "world/sprite@2x.json",
+      "bytes": 27822,
+      "source": "https://tiles.openfreemap.org/sprites/ofm_f384/ofm@2x.json"
+    },
+    {
+      "path": "world/sprite@2x.png",
+      "bytes": 118872,
+      "source": "https://tiles.openfreemap.org/sprites/ofm_f384/ofm@2x.png"
+    },
+    {
+      "path": "world/earth.png",
+      "bytes": 183653,
+      "source": "https://tiles.openfreemap.org/natural_earth/ne2sr/0/0/0.png"
+    }
+  ],
+  "presentation": "Parallel compact style: real OpenMapTiles geometry, text labels; no sprite images or fill patterns required."
+}

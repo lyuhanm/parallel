@@ -1,0 +1,12 @@
+// Deterministic original compositions. No samples, downloads, provider, or AI usage.
+import {mkdirSync,writeFileSync} from 'node:fs';
+const tracks=[{id:'campus',tempo:66,roots:[48,45,41,43,48,45,41,43],chords:[[0,4,7,11],[0,3,7,10],[0,4,7,11],[0,4,7,10]],melody:[76,79,81,79,76,74,72,null,74,76,79,76,74,72,69,null,72,74,76,79,76,74,72,null,74,79,77,76,74,72,71,null]},
+{id:'rain',tempo:58,roots:[45,41,48,43,45,41,48,43],chords:[[0,3,7,10],[0,4,7,11],[0,4,7,11],[0,4,7,10]],melody:[76,null,74,72,69,72,74,null,72,null,69,67,69,72,76,null,79,null,76,74,72,74,76,null,74,72,71,67,69,71,72,null]}];
+const rate=22050,out=new URL('../public/assets/music/',import.meta.url);mkdirSync(out,{recursive:true});
+for(const t of tracks){const beat=60/t.tempo,length=Math.round(64*beat/2*rate),dry=new Float64Array(length);
+ function note(midi,at,duration,velocity){const f=440*2**((midi-69)/12),start=Math.round(at*rate);for(let i=0;i<duration*rate;i++){const time=i/rate,attack=Math.min(1,time/.008),envelope=attack*Math.exp(-time*6/duration);let tone=0;for(const [h,amp]of [1,.30,.11,.05,.025].entries()){const n=h+1,freq=f*n*Math.sqrt(1+.00008*n*n);tone+=amp*Math.sin(2*Math.PI*freq*time)*Math.exp(-time*h*.8);}dry[(start+i)%length]+=tone*envelope*velocity;}}
+ for(let step=0;step<64;step++){const bar=Math.floor(step/8),b=step%8,root=t.roots[bar],chord=t.chords[bar%4],at=step*beat/2;if(b===0)note(root,at,beat*3.5,.26);if(b===4)note(root+7,at+.012,beat*2.5,.15);note(root+12+chord[[0,2,1,3,0,1,2,3][b]],at+(b%2?.025:.008),beat*2.8,.115);if(b%2===0){const m=t.melody[(bar*4+b/2)%32];if(m!==null)note(m,at+.035,beat*2.8,.18);}}
+ const mix=new Float64Array(length);for(let i=0;i<length;i++){mix[i]=dry[i];for(const [delay,gain]of [[.113,.13],[.191,.10],[.317,.07],[.443,.04]])mix[i]+=dry[(i-Math.round(delay*rate)+length)%length]*gain;}
+ let peak=0;for(const v of mix)peak=Math.max(peak,Math.abs(v));const buffer=Buffer.alloc(44+length*2);buffer.write('RIFF',0);buffer.writeUInt32LE(36+length*2,4);buffer.write('WAVEfmt ',8);buffer.writeUInt32LE(16,16);buffer.writeUInt16LE(1,20);buffer.writeUInt16LE(1,22);buffer.writeUInt32LE(rate,24);buffer.writeUInt32LE(rate*2,28);buffer.writeUInt16LE(2,32);buffer.writeUInt16LE(16,34);buffer.write('data',36);buffer.writeUInt32LE(length*2,40);for(let i=0;i<length;i++)buffer.writeInt16LE(Math.round(mix[i]/peak*.78*32767),44+i*2);writeFileSync(new URL(t.id+'.wav',out),buffer);
+ console.log(t.id,Math.round(length/rate)+'s',buffer.length+' bytes');
+}

@@ -1,0 +1,29 @@
+# Local secrets (keep only the empty template)
+.env
+.env.*
+!.env.example
+
+# Dependencies, hosting state and build caches
+node_modules
+node_modules/
+.vercel/
+.output/
+.nitro/
+.swc/
+dist/
+coverage/
+
+# Runtime records, exports and machine files
+data/
+uploads/
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.db
+*.log
+*.zip
+*.bundle
+.DS_Store
+__pycache__/
+*.pyc
+.venv/

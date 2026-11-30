@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#687c57">
+<meta name="description" content="Parallel：另一个你，在校园里遇见世界。斯坦福动漫分身社交交互原型。">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Parallel"><meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>Parallel · 你的校园平行人生</title>
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml"><link rel="manifest" href="manifest.webmanifest"><link rel="stylesheet" href="styles.css">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png"><link rel="stylesheet" href="vendor/maplibre-gl-v6.14.0.css">
+<link rel="stylesheet" href="personalize.css">
+<link rel="stylesheet" href="life.css"><link rel="stylesheet" href="v9.css"><link rel="stylesheet" href="responsive.css">
+<link rel="stylesheet" href="social-life.css"><link rel="stylesheet" href="journal.css"><link rel="stylesheet" href="footprints.css">
+<link rel="stylesheet" href="life-hub.css"><link rel="stylesheet" href="experience.css"><link rel="stylesheet" href="notifications.css">
+</head>
+<body>
+<div class="app-shell">
+<aside class="sidebar">
+<a class="brand" href="#world" aria-label="Parallel 首页"><span class="brand-mark">p<span>✳</span></span><span>parallel<small>A LITTLE MORE YOU.</small></span></a>
+<div class="campus-switch"><span class="campus-icon">♧</span><div>Stanford University<small>你的第一座平行校园</small></div><span>⌄</span></div>
+<p class="nav-label">你的平行人生</p>
+<nav aria-label="主要导航">
+<button class="nav-item active" data-nav="world"><span data-icon="world"></span>校园世界<span class="nav-dot"></span></button>
+<button class="nav-item" data-nav="stories"><span data-icon="book"></span>每日故事<span class="nav-count" id="episodeCount">3</span></button>
+<button class="nav-item" data-nav="friends"><span data-icon="users"></span>相遇的人<span class="nav-count" id="friendCount">3</span></button>
+<button class="nav-item" data-nav="avatar"><span data-icon="sparkles"></span>我的分身</button>
+</nav>
+<div class="sidebar-note"><span class="tiny-sparkle">✧</span><p>一些美好的相遇，<br>可以在你忙的时候发生。</p><small>让分身迈出第一步。</small></div>
+<div class="sidebar-bottom"><button class="quiet-button" data-action="guide"><span data-icon="help"></span>关于这个世界</button><button class="profile-mini" data-nav="avatar"><span class="avatar small" id="miniAvatar"></span><span id="miniName">Yuhan<small>分身已出发 <i class="green-dot"></i></small></span><span>↗</span></button></div>
+</aside>
+<main class="main-shell">
+<header class="topbar"><span class="breadcrumb">你的平行人生 <span>/</span> <strong id="pageLabel">校园世界</strong></span><div class="header-right"><button id="installApp" class="secondary install-app">安装到手机 / 电脑</button><span class="demo-label"><i></i> 交互原型</span><button class="icon-button" data-action="notifications" aria-label="查看动态"><span data-icon="bell"></span><b id="notificationDot"></b></button><button class="avatar header-avatar" data-nav="avatar" aria-label="编辑我的分身" id="headerAvatar"></button></div></header>
+<div id="page" class="page"></div>
+<footer class="page-footer"><span class="footer-note">生活由分身探索，选择权始终在你。</span><span class="footer-chapter">PARALLEL · STANFORD</span></footer>
+</main>
+</div>
+<div class="modal-backdrop" id="modalBackdrop" hidden><section class="modal" id="modal" role="dialog" aria-modal="true" aria-label="详情"></section></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+<script src="upgrade.js"></script>
+<script src="map-sources.js"></script>
+<script src="web-app.js"></script>
+<script src="personality-data.js"></script>
+<script src="map-detail.js"></script>
+<script src="personalize.js"></script>
+<script src="life-core.js"></script>
+<script src="random-life.js"></script><script src="face-surface.js"></script><script src="expression.js"></script><script src="hair-surface.js"></script><script src="avatar-model.js"></script><script src="scene-layout.js"></script><script src="character.js"></script><script src="activity-scene.js"></script><script src="activity-props.js"></script><script src="environment.js"></script><script src="life-scene.js"></script>
+<script src="life-ui.js"></script>
+<script src="cloud-auth.js"></script><script src="chat-style.js"></script><script src="community-state.js"></script><script src="wardrobe-preview.js"></script><script src="dialogue-text.js"></script><script src="v9.js"></script><script src="runtime-sync.js"></script><script src="journal.js"></script><script src="day-replay.js"></script><script src="footprints.js"></script><script src="piano.js"></script><script src="safety.js"></script><script src="feedback.js"></script>
+<script src="friends.js"></script><script src="groups.js"></script><script src="social-life.js"></script><script src="life-hub.js"></script><script src="experience.js"></script><script src="localization.js"></script><script src="notifications.js"></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+import {test,mock} from 'node:test';
+import assert from 'node:assert/strict';
+import {INACTIVITY_MS,isDormant,inactivityAt} from '../lib/inactivity.mjs';
+const now=Date.UTC(2026,9,14,20),users=new Map(),writes=[],charges=[];
+mock.method(Date,'now',()=>now);
+const create=(uid,paused=false)=>({uid,last_seen_at:new Date(now-INACTIVITY_MS-60000),dormancy:{},profile:{paused,discoverable:true,autoSocial:true,language:'en'},life_enabled:true,control:{mode:'schedule'},autopilot:{enabled:true,generation:'old',engineVersion:15.1,aiSuspended:true},life_state:{event:{id:'old',key:'walk',place:'oval',startAt:now-INACTIVITY_MS-120000,endAt:now-INACTIVITY_MS+120000,origin:{lat:37.43,lng:-122.17},destination:{lat:37.431,lng:-122.17}}}});
+async function query(sql,args=[]){writes.push(sql);const u=users.get(args[0]);if(sql.startsWith('SELECT * FROM parallel_runtime_users')||sql.startsWith('SELECT last_seen_at'))return {rows:u?[u]:[]};
+ if(sql.startsWith('UPDATE parallel_users SET dormancy'))Object.assign(u,{dormancy:args[1],autopilot:args[2]});
+ if(sql.startsWith('UPDATE parallel_users SET last_seen_at')){u.last_seen_at=args[1];if(sql.includes("dormancy='{}'")){u.dormancy={};u.life_state=args[2];u.life_cursor=args[3];Object.assign(u.autopilot,{generation:'',engineVersion:0,nextTickAt:0});}}
+ if(sql.startsWith('INSERT INTO parallel_charges'))charges.push(args);
+ return {rows:[],rowCount:0};}
+mock.module('../lib/db.mjs',{exports:{user:async uid=>users.get(uid),database:()=>({query}),initialize:async()=>{},transaction:fn=>fn({query}),addStory:async()=>{}}});
+const {recordVisit}=await import('../lib/presence.mjs'),{collectLife,current,canAct}=await import('../lib/life.mjs'),{reserve}=await import('../lib/budget.mjs');
+test('30 elapsed days is based on the human visit, never cloud updates or message time',()=>{const u=create('boundary');u.last_seen_at=new Date(now-INACTIVITY_MS);u.updated=new Date(now);assert.equal(inactivityAt(u),now);assert(isDormant(u,now));assert(!isDormant(u,now-1));});
+test('offline ticks freeze the position, retire the generation and do not refresh human presence',async()=>{const u=create('sleeping');users.set(u.uid,u);const seen=+u.last_seen_at;await collectLife(u.uid);assert(u.dormancy.since);assert.equal(u.autopilot.generation,'');assert.equal(+u.last_seen_at,seen);assert.deepEqual(current(u,now).position,current(u,now+3600000).position);assert.equal(current(u).source,'dormant');await assert.rejects(canAct(u.uid),e=>e.status===409);assert(writes.some(s=>s.includes("status='interrupted'")));});
+test('dormant users cannot reserve text, avatar or journal image cost',async()=>{for(const kind of ['text','avatar','story-image'])await assert.rejects(reserve('sleeping','new-'+kind,kind),e=>e.status===409);assert.equal(charges.length,0);});
+test('a real visit resumes from now, keeps consent, budget suspension and explicit pause',async()=>{for(const paused of [false,true]){const u=create('returning-'+paused,paused);users.set(u.uid,u);assert((await recordVisit(u.uid)).resumed);assert.equal(+u.last_seen_at,now);assert(!isDormant(u));assert.equal(u.profile.paused,paused);assert(u.autopilot.enabled);assert(u.autopilot.aiSuspended);assert.equal(u.life_state.event.startAt,now);assert.equal(u.life_cursor,now);assert(u.profile.discoverable&&u.profile.autoSocial);assert.equal(charges.length,0);}assert(!writes.some(s=>/DELETE|TRUNCATE|parallel_messages SET|parallel_friendships SET/.test(s)));});

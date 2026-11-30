@@ -1,0 +1,5 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+await import('../public/community-state.js');
+test('a slow or failed map never erases successfully loaded history',()=>{const s=globalThis.ParallelCommunityStore();s.select('owner-a');const t=s.ticket();s.apply('history',{inbox:[{id:'saved-conversation'}],meetings:[]},t);s.fail('world',t);assert.equal(s.status.history,'ready');assert.equal(s.data.inbox.length,1);s.fail('history',t);assert.equal(s.data.inbox[0].id,'saved-conversation');assert.equal(s.status.history,'error');});
+test('pending requests and cached conversations cannot cross an account switch',()=>{const s=globalThis.ParallelCommunityStore();s.select('a');const old=s.ticket();s.apply('history',{inbox:[{id:'a-private-chat'}]},old);s.select('b');assert.equal(s.data.inbox.length,0);assert(!s.apply('history',{inbox:[{id:'late-a-chat'}]},old));assert.equal(s.status.history,'loading');s.select(null);assert.equal(s.status.history,'signed-out');assert.equal(s.data.inbox.length,0);});
