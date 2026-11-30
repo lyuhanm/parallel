@@ -1,7 +1,6 @@
-# 源码快照说明
+# Source export notes
 
-- 整理日期：2026-11-30（America/Los_Angeles）。
-- 应用版本：49.0.0；云端引擎版本：49。
-- 本仓库包含当前可部署应用的源码、静态资源、测试及构建和部署配置。保留第三方许可及地图来源声明。
-- 没有复制旧原型、运行配置、真实用户数据、历史计费记录或本机生成的依赖和构建产物。
-- 相对工作副本，产品代码保持原样；历史账单种子设为空数组，Git 仓库另含环境变量模板及开发文档。
+- Exported on November 30, 2026 (Pacific time) from app version 49.0.0 and cloud engine version 49.
+- The export includes the deployable app source, static assets, tests, and build and deployment configuration. Third-party licenses and map attribution are included.
+- The export excludes earlier prototypes, production settings, real user data, billing history, local dependencies, and generated build output.
+- `lib/budget-seed.json` is an empty array in the export. The repository includes an environment variable template and development instructions.

@@ -23,6 +23,11 @@ test('source photos and arbitrary fields never enter profile storage',()=>{
   const p=cleanProfile({name:'test',photo:'secret-photo',animeAvatar:'image',key:'secret-key',paused:true});
   assert(!('photo'in p));assert(!('animeAvatar'in p));assert(!('key'in p));assert(p.paused);
 });
+test('profiles default to English and retain an explicit Chinese preference',()=>{
+  assert.equal(cleanProfile({}).language,'en');
+  assert.equal(cleanProfile({language:'en'}).language,'en');
+  assert.equal(cleanProfile({language:'zh'}).language,'zh');
+});
 test('malformed routines cannot poison the real-time clock',()=>{
   assert.throws(()=>cleanProfile({lifePreferences:{wakeMinute:'not-time',sleepMinute:1300}}));
   assert.throws(()=>cleanProfile({lifePreferences:{wakeMinute:450,sleepMinute:1500}}));

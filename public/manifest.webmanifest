@@ -1,9 +1,9 @@
 {
   "id": "./",
-  "name": "Parallel · 校园平行人生",
+  "name": "Parallel · Your Campus Parallel Life",
   "short_name": "Parallel",
-  "description": "另一个你，在斯坦福遇见世界。",
-  "lang": "zh-CN",
+  "description": "Live another life at Stanford through your AI avatar.",
+  "lang": "en",
   "start_url": "./#world",
   "scope": "./",
   "display": "standalone",
