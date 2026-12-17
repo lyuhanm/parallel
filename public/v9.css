@@ -21,3 +21,13 @@
 #v9ProfileForm>.v9-actions{margin-top:28px}.v32-meeting-window{margin:0 0 22px;line-height:1.6}
 
 .v32-feedback-meta{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}.v32-feedback-text,.v32-feedback-reply p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}.v32-feedback-reply{padding:16px;background:#eef3e6;border-radius:12px;margin:16px 0}.v32-feedback-case .feedbackReview{border-top:1px solid #dce3d3;padding-top:18px;margin-top:20px}
+
+/* Only rendered while enhancing the owner's wardrobe preview. */
+.v9-outfit-preview .portrait-fit {
+ position:absolute;z-index:2;bottom:10px;left:50%;transform:translateX(-50%);
+ max-width:calc(100% - 20px);width:max-content;border:1px solid #ceddd5;border-radius:24px;
+ background:#fffefaef;color:#255444;padding:9px 15px;font-family:inherit;font-weight:600;font-size:13px;line-height:1.4;
+ box-shadow:0 2px 7px #27483716;cursor:pointer;
+}
+.v9-outfit-preview .portrait-fit:disabled {cursor:progress;opacity:.95}
+.v9-outfit-preview canvas:focus-visible {outline:3px solid #396f58;outline-offset:-3px}

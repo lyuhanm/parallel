@@ -41,8 +41,8 @@ async function completeQuiz(){
 }
 async function readPhoto(file){
   if(!file)return;if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10*1024*1024)throw Error('请选择小于 10 MB 的 JPG、PNG 或 WebP 照片。');
-  const source=URL.createObjectURL(file);
-  try{const img=new Image();img.src=source;await img.decode();if(img.naturalWidth*img.naturalHeight>25_000_000)throw Error('照片分辨率过大，请先缩小至 2500 万像素以内。');
+  const source=URL.createObjectURL(file),epoch=window.ParallelAuth?.epoch;
+  try{const img=new Image();img.src=source;await img.decode();if(epoch!==window.ParallelAuth?.epoch)return;if(img.naturalWidth*img.naturalHeight>25_000_000)throw Error('照片分辨率过大，请先缩小至 2500 万像素以内。');
     const canvas=document.createElement('canvas');canvas.width=512;canvas.height=512;const c=canvas.getContext('2d');c.fillStyle='#f4f2e8';c.fillRect(0,0,512,512);
     const scale=Math.min(512/img.naturalWidth,512/img.naturalHeight),w=img.naturalWidth*scale,h=img.naturalHeight*scale;c.drawImage(img,(512-w)/2,(512-h)/2,w,h);
     let quality=.9,data=canvas.toDataURL('image/jpeg',quality);while(data.length>500_000&&quality>.4){quality-=.1;data=canvas.toDataURL('image/jpeg',quality);}if(data.length>500_000)throw Error('照片压缩未成功，请换一张照片。');
@@ -51,8 +51,8 @@ async function readPhoto(file){
 }
 async function generateAvatar(){
   if(avatarBusy)return;if(!pendingPhoto){toast('请先上传一张自己的照片。');return;}if(!$('#photoConsent')?.checked){toast('请先确认照片将发送到 OpenAI，用于生成动漫分身。');return;}
-  captureProfile();avatarBusy=true;const photo=pendingPhoto.data,outfit=state.profile.outfit;render('avatar');
-  try{const job=await api('/api/avatar',{photo,outfit,consent:true,requestId:crypto.randomUUID()});toast('正在生成统一画风的分身，请保持页面打开。');const result=await awaitJob(job);
+  captureProfile();avatarBusy=true;const epoch=window.ParallelAuth?.epoch,photo=pendingPhoto.data,outfit=state.profile.outfit;render('avatar');
+  try{const job=await api('/api/avatar',{photo,outfit,consent:true,requestId:crypto.randomUUID()});if(epoch!==window.ParallelAuth?.epoch)return;toast('正在生成统一画风的分身，请保持页面打开。');const result=await awaitJob(job);if(epoch!==window.ParallelAuth?.epoch)return;
     if(result.source!=='openai-image-edit'||!result.image?.startsWith('data:image/webp;base64,'))throw Error('服务未返回可确认的动漫头像。');
     state.profile.animeAvatar=result.image;state.profile.avatarMeta={id:result.avatarId,model:result.model,styleVersion:result.styleVersion,appearance:result.appearance};state.profile.photo=null;save();toast('你的动漫分身已生成，地图和故事头像已更新。');
   }catch(e){toast(e.message);}finally{avatarBusy=false;await refreshBackend();render('avatar');}

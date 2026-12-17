@@ -1,10 +1,10 @@
 {
   "name": "parallel-campus-cloud",
-  "version": "49.0.1",
+  "version": "49.0.2",
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node scripts/build-client.mjs && nitro build",
+    "build": "node scripts/build-client.mjs && node scripts/build-portrait.mjs && nitro build",
     "test": "node --experimental-test-module-mocks --test tests/*.test.mjs",
     "dev": "nitro dev"
   },

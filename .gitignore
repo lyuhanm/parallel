@@ -27,3 +27,6 @@ uploads/
 __pycache__/
 *.pyc
 .venv/
+
+# Pinned browser runtime and generated code bundle
+/public/portrait3d/runtime/
