@@ -101,13 +101,26 @@
      }
      const hint=document.createElement('span');
      hint.className='zoom-guide';bar.append(hint);
+     const everyone=document.createElement('button');
+     everyone.type='button';everyone.dataset.nine='fitWorld';everyone.hidden=true;
+     everyone.className='street-everyone';bar.append(everyone);
      parent.insertBefore(bar,shell);
    }
    bar.setAttribute('aria-label',text('切换地图','Map style'));
-   for(const button of bar.querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.campus===mapMode));
+   for(const button of bar.querySelectorAll('[data-campus]'))button.setAttribute('aria-pressed',String(button.dataset.campus===mapMode));
    bar.querySelector('.zoom-guide').textContent=mapMode==='pixel'
      ?text('缩小查看街道和世界','Zoom out for streets and the world')
      :text('放大斯坦福进入像素校园','Zoom in on Stanford for pixel campus');
+   updateEveryone(bar,mapMode==='street'?world().length:0);
+ }
+ function updateEveryone(bar,count){
+   const button=bar?.querySelector('.street-everyone');
+   if(!button)return;
+   const hint=bar.querySelector('.zoom-guide'),empty=count===0;
+   if(button.hidden!==empty)button.hidden=empty;
+   if(hint.hidden===empty)hint.hidden=!empty;
+   const label=count?text('全部 '+count+' 人','All '+count+' avatars'):'';
+   if(button.textContent!==label)button.textContent=label;
  }
  function focus(pos,zoom){
    if(!within(pos)){setMode('street',pos,16);return;}
@@ -137,6 +150,8 @@
  }
  const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
  let preferCampus=readPreference()!=='street',streetHold=!preferCampus;
+ let showEveryone=!preferCampus;
+ const streetFrames=new WeakMap();
  let outgoing,fadeTimer,releaseTimer,zoomAnchor,keyboardFocus=false;
  function clearFrame(){
    clearTimeout(fadeTimer);
@@ -159,11 +174,14 @@
    if(reduced())finish();
    else releaseTimer=setTimeout(finish,240);
  }
- function setMode(mode,pos,zoom,{automatic=false,hold=false}={}){
+ function setMode(mode,pos,zoom,{automatic=false,hold=false,everyone=false}={}){
    const shell=document.getElementById('campusMap');
    if(!shell)return;
    clearFrame();clearTimeout(releaseTimer);
-   shell.classList.remove('pixel-arriving','pixel-painted','map-wide');
+   showEveryone=everyone;
+   if(everyone)streetFrames.set(shell,viewSize(shell));
+   else streetFrames.delete(shell);
+   shell.classList.remove('pixel-arriving','pixel-painted','map-wide','map-global');
    shell.querySelector('.stanford-jump')?.remove();
    preferCampus=mode==='pixel';
    v15MapFocused=true; // An explicit camera must survive the next account refresh.
@@ -208,7 +226,9 @@
    watched.add(map);
    let level=map.getZoom(),inside=within(map.getCenter());
    map.on('movestart',event=>{
-     if(event.originalEvent&&event.originalEvent.type!=='resize')zoomAnchor=null;
+     if(event.originalEvent?.type&&event.originalEvent.type!=='resize'){
+       zoomAnchor=null;showEveryone=false;
+     }
    });
    map.on('moveend',event=>{
      const delta=map.getZoom()-level,wasInside=inside;
@@ -222,38 +242,165 @@
      requestAnimationFrame(()=>enterCampus(map));
    });
  }
+ // Work only from the current account's public world results. A nearby list
+ // omits most people; a private room may only be shown at its residence.
+ function peerPosition(person,now){
+   if(person.atHome)return ParallelRandom.EVGR;
+   return person.motion&&!person.human&&!person.paused&&!person.dormant
+     ?ParallelRandom.coordinates({...person.motion,key:person.activityKey},now)
+     :person.position;
+ }
+ function streetOverview(points,width,height){
+   // Normalized Mercator coordinates work even before the vector map loads.
+   // Reserve space for the controls without reducing a phone to a thin strip.
+   let left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity;
+   for(const pos of points){
+     if(!Number.isFinite(pos?.lat)||!Number.isFinite(pos.lng))continue;
+     const x=pos.lng/360,y=Math.asinh(Math.tan(Math.max(-85,Math.min(85,pos.lat))*Math.PI/180))/(2*Math.PI);
+     left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+   }
+   if(!Number.isFinite(left))return null;
+   const scale=Math.min(Math.max(width*.4,width-160)/(right-left),Math.max(height*.4,height-218)/(bottom-top));
+   return {lng:(left+right)*180,lat:Math.atan(Math.sinh((top+bottom)*Math.PI))*180/Math.PI,
+     zoom:Math.max(0,Math.min(16.5,Math.log2(scale/512)))};
+ }
+ const viewSize=shell=>[shell.clientWidth,shell.clientHeight,world().length].join('/');
+ function fitStreet(shell){
+   const now=Date.now(),peers=world();
+   const view=streetOverview([positions(),...peers.map(p=>peerPosition(p,now))],shell.clientWidth,shell.clientHeight);
+   if(!view)return;
+   setMode('street',view,view.zoom,{hold:true,everyone:true});
+ }
+ // Separate clickable portraits, not the avatars' geographic positions.
+ // Stable ordering keeps a crowded residence from reshuffling every second.
+ function placePortraits(points,width,height,self){
+   const free=[],availableWidth=width-58,availableHeight=height-124;
+   let step=48;
+   const blocked=(x,y)=>x>width-132&&y<157||
+     self&&Math.abs(x-self.x)<step/2+31&&Math.abs(y-self.y+28)<step/2+42;
+   do{
+     free.length=0;
+     const cols=Math.floor(availableWidth/step),rows=Math.floor(availableHeight/step);
+     for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
+       const x=5+(availableWidth+(2*i+1-cols)*step)/2,y=49+(availableHeight+(2*j+1-rows)*step)/2;
+       if(blocked(x,y))continue;
+       free.push({x,y});
+     }
+     if(free.length>=points.length||step<=18)break;
+     step-=3;
+   }while(true);
+   const occupied=[];
+   points.sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
+   for(const p of points){
+     let best=-1,distance=Infinity;
+     for(let i=0;i<free.length;i++){
+       const d=(free[i].x-p.x)**2+(free[i].y-p.y)**2;
+       if(d<distance){distance=d;best=i;}
+     }
+     if(best<0)break;
+     p.slot=free[best];free[best]=free[free.length-1];free.pop();
+     occupied.push(p.slot);
+   }
+   // Isolated pins should track their true position continuously while moving.
+   for(const p of points){
+     if(!p.slot||p.x<step/2||p.x>width-53-step/2||p.y<49+step/2||p.y>height-75-step/2)continue;
+     if(blocked(p.x,p.y))continue;
+     if(!occupied.some(q=>q!==p.slot&&Math.abs(p.x-q.x)<step-1&&Math.abs(p.y-q.y)<step-1)){
+       p.slot.x=p.x;p.slot.y=p.y;
+     }
+   }
+   return step-4;
+ }
+ // Markers have separate stacking contexts. A shared path puts every
+ // connector behind every portrait, even when a hovered pin rises above its neighbours.
+ function drawLeaders(shell,segments){
+   let layer=shell.querySelector('.street-leaders');
+   if(!segments){layer?.remove();return;}
+   if(!layer){
+     const svg='http://www.w3.org/2000/svg';
+     layer=document.createElementNS(svg,'svg');
+     layer.setAttribute('class','street-leaders');
+     layer.setAttribute('aria-hidden','true');
+     layer.append(document.createElementNS(svg,'path'));
+     shell.querySelector('#mapOverlay').append(layer);
+   }
+   const path=layer.firstElementChild;
+   if(path.getAttribute('d')!==segments)path.setAttribute('d',segments);
+ }
+ function streetPeople(shell,peers,global){
+   const nodes=shell.querySelectorAll('.v9-pin');
+   if(!nodes.length){drawLeaders(shell,'');return 0;}
+   const allowed=new Map(peers.map(p=>[p.id,p])),now=Date.now(),points=[];
+   const width=shell.clientWidth,height=shell.clientHeight;
+   const campus=global&&vectorMap.project([stanford.lng,stanford.lat]);
+   let grouped=0;
+   for(const node of nodes){
+     const id=node.dataset.id,person=allowed.get(id);
+     if(!person){node.remove();continue;}
+     const pos=peerPosition(person,now);
+     if(!Number.isFinite(pos?.lat)||!Number.isFinite(pos.lng)){node.hidden=true;continue;}
+     const {x,y}=vectorMap.project([pos.lng,pos.lat]);
+     // At world scale neighbouring cities can project onto the same dot.
+     if(global&&Math.hypot(x-campus.x,y-campus.y)<76){node.hidden=true;grouped++;continue;}
+     node.hidden=x<0||y<0||x>width||y>height;
+     if(!node.hidden)points.push({id,node,x,y});
+   }
+   if(!points.length){drawLeaders(shell,'');return grouped;}
+   const me=positions(),self=me&&vectorMap.project([me.lng,me.lat]);
+   const size=placePortraits(points,width,height,self);
+   shell.style.setProperty('--portrait-diameter',size+'px');
+   let segments='';
+   for(const {node,x,y,slot} of points){
+     if(!slot)continue;
+     node.style.left=slot.x+'px';node.style.top=slot.y+'px';
+     if(Math.hypot(x-slot.x,y-slot.y)>size/2)
+       segments+='M'+slot.x+' '+slot.y+'L'+Math.round(x)+' '+Math.round(y);
+   }
+   drawLeaders(shell,segments);
+   return grouped;
+ }
  function syncStreet(shell){
    if(mapMode!=='street')return;
+   const peers=world();
+   updateEveryone(shell.parentElement,peers.length);
    if(streetReady)revealStreet();
    if(!vectorMap||vectorContainer!==shell.querySelector('#mapTiles'))return;
+   if(showEveryone&&peers.length&&streetFrames.get(shell)!==viewSize(shell)&&shell.clientWidth&&shell.clientHeight){
+     streetFrames.set(shell,viewSize(shell));
+     requestAnimationFrame(()=>{
+       if(showEveryone&&mapMode==='street'&&shell.isConnected&&world().length)fitStreet(shell);
+     });
+   }
    watchStreet(vectorMap);
    if(keyboardFocus){keyboardFocus=false;vectorMap.getCanvas().focus({preventScroll:true});}
    const level=vectorMap.getZoom(),center=vectorMap.getCenter();
    if(streetHold&&!entryCamera(center,level,shell))streetHold=false;
-   const wide=level<13.8;
+   const wide=level<13.8,global=level<10&&!showEveryone;
    shell.classList.toggle('map-wide',wide);
+   shell.classList.toggle('map-global',global);
+   const grouped=streetPeople(shell,peers,global);
    const badge=shell.querySelector('.map-location');
    if(badge&&level>=10&&(Math.abs(center.lat-stanford.lat)>.09||Math.abs(center.lng-stanford.lng)>.12))
      badge.textContent=text('真实街道','Street map');
    let pin=shell.querySelector('.stanford-jump');
-   if(!wide){pin?.remove();return;}
+   if(!wide||(!global&&peers.length)){pin?.remove();return;}
    if(!pin){
      pin=document.createElement('button');pin.type='button';pin.className='stanford-jump';
      pin.dataset.campus='fly';pin.dataset.localeFixed='';
-     pin.setAttribute('aria-label',text('放大到斯坦福像素校园','Zoom to Stanford pixel campus'));
-     pin.textContent=text('斯坦福','Stanford');
      shell.querySelector('#mapOverlay').append(pin);
    }
-   const pins=shell.querySelectorAll('.v9-pin');
-   if(pins.length){
-     const nearby=new Set(world().filter(p=>p.atHome||within(p.position)).map(p=>p.id));
-     for(const peer of pins)peer.classList.toggle('in-campus',nearby.has(peer.dataset.id));
+   const total=grouped?text(' · '+grouped+' 人',' · '+grouped):'';
+   const label=text('斯坦福','Stanford')+total;
+   if(pin.textContent!==label){
+     pin.textContent=label;
+     pin.setAttribute('aria-label',text('放大到斯坦福像素校园','Zoom to Stanford pixel campus')+total);
    }
    const {x,y}=vectorMap.project([stanford.lng,stanford.lat]);
    pin.hidden=x<0||y<0||x>shell.clientWidth||y>shell.clientHeight;
    pin.style.left=x+'px';pin.style.top=y+'px';
  }
  function flyToStanford(){
+   showEveryone=false;
    const map=vectorMap;
    if(!map||!streetReady||mapMode!=='street'||map.getZoom()>=16.4){
      setMode('pixel',stanford,1.4,{automatic:true});return;
@@ -324,7 +471,7 @@
        },
        onPaint(){if(current())revealCampus(shell);},
        onZoomOut(next){if(current())setMode('street',next,streetLevel(next),{automatic:true});},
-       switchStreet(pos){if(current())setMode('street',pos,16);}
+       switchStreet(pos){if(current())world().length?fitStreet(shell):setMode('street',pos,16);}
      });
      if(!current()||!map)return;
      active.map=map;
@@ -353,10 +500,17 @@
    const shell=document.getElementById('campusMap');
    if(!shell){leave();return;}
    addSwitch(shell);
+   // Login, reconnect and scene changes can replace the map element between
+   // scheduling a fit and receiving a frame. Initialise each new street view
+   // before creating MapLibre, even if its dimensions match the old element.
+   if(mapMode==='street'&&showEveryone&&world().length&&shell.clientWidth&&shell.clientHeight&&streetFrames.get(shell)!==viewSize(shell)){
+     fitStreet(shell);
+     if(streetFrames.has(shell))return;
+   }
    if(mapMode!=='pixel'){
      leave();
      if(mapMode!=='street'){
-       clearFrame();shell.classList.remove('map-wide','pixel-arriving','pixel-painted');
+       clearFrame();shell.classList.remove('map-wide','map-global','pixel-arriving','pixel-painted');
        shell.querySelector('.stanford-jump')?.remove();
      }
      return oldRender();
@@ -384,6 +538,7 @@
    const dy=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?shell.clientHeight:1);
    const factor=Math.exp(-Math.max(-180,Math.min(180,dy))*.003);
    if(mapMode==='street'){
+     showEveryone=false;
      mapZoom=Math.max(0,Math.min(20,mapZoom+Math.log2(factor)));
      const next=entryCamera(mapCenter,mapZoom,shell);
      if(factor>1&&next)setMode('pixel',next,next.z,{automatic:true});
@@ -404,8 +559,10 @@
      if(campus==='fly'){flyToStanford();return;}
      if(campus==='street'){
        remember('street');
-       if(mapMode!=='street')setMode('street',camera,camera?streetLevel(camera):16,{hold:true});
-       else streetHold=true;
+       if(world().length)fitStreet(shell);
+       else if(mapMode!=='street'){
+         setMode('street',camera,camera?streetLevel(camera):16,{hold:true,everyone:true});
+       }else streetHold=true;
      }else if(mapMode==='pixel')remember('pixel');
      else{
        const pos=within(mapCenter)?mapCenter:within(positions())?positions():stanford;
@@ -435,10 +592,13 @@
      }
      return;
    }
-   if(nine==='fitWorld')zoomAnchor=null;
+   if(nine==='fitWorld'){
+     zoomAnchor=null;
+     if(world().length){consume();fitStreet(shell);return;}
+   }
    if(mapMode==='street'){
      if(action==='zoomIn'||action==='zoomOut'){
-       consume();
+       consume();showEveryone=false;
        const inward=action==='zoomIn';
        if(inward)streetHold=false;
        const current=vectorMap?.getZoom()??mapZoom;
@@ -499,6 +659,9 @@
  ParallelV9.onIdentity=function(uid){
    // Never keep a previous account's map centre, people or appearance on screen.
    clearFrame();streetHold=false;zoomAnchor=null;keyboardFocus=false;previousIdentity=undefined;
+   showEveryone=mapMode==='street';
+   const shell=document.getElementById('campusMap');
+   if(shell)streetFrames.delete(shell);
    leave();camera=null;avatarKey=avatar=null;ownerFit=null;peerFits.clear();display.pet='none';
    changeOwner.call(this,uid);
    if(mapMode==='pixel'&&currentView==='world')renderMap();

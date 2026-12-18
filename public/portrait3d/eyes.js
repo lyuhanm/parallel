@@ -10,15 +10,15 @@ export function makeEyeMotion({THREE, open, closed}, face) {
     face.eyeScale ?? (face.beard ? .31875 : .4));
   const motion = new THREE.Vector4(0, 0, 0, 0);
   const smileAmount = {value:0},surpriseAmount={value:0};
-  material.customProgramCacheKey = () => 'campus-eye-motion-1';
+  material.customProgramCacheKey = () => 'campus-eye-motion-2';
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, {
-      eyeChart: {value:chart}, eyeMotion:{value:motion},
+      eyeChart: {value:chart}, eyeMotion:{value:motion}, stockNoseY:{value:face.stockNoseY ?? -1024},
       eyeSmile: smileAmount, eyeSurprise:surpriseAmount, eyeLids:{value:closed.map}
     });
     shader.fragmentShader = `
       uniform vec4 eyeChart, eyeMotion;
-      uniform float eyeSmile,eyeSurprise;
+      uniform float eyeSmile,eyeSurprise,stockNoseY;
       uniform sampler2D eyeLids;
     ` + shader.fragmentShader.replace('#include <map_fragment>', `
       vec2 portraitUV = vMapUv;
@@ -26,7 +26,7 @@ export function makeEyeMotion({THREE, open, closed}, face) {
       float ax = abs(vMapUv.x - .5) / eyeChart.w;
       float yEye = (vMapUv.y - eyeChart.x) / eyeChart.y;
       float yBrow = yEye + eyeChart.z;
-      // Leave the nose, ears, and the palette rows completely untouched.
+      // Keep the eye warp clear of the nose, ears and palette rows.
       float gate = smoothstep(.08,.25,ax) * (1. - smoothstep(.81,.99,ax));
       float browGate = gate * smoothstep(-.25,-.12,yBrow)
                      * (1. - smoothstep(.065,.155,yBrow));
@@ -50,6 +50,24 @@ export function makeEyeMotion({THREE, open, closed}, face) {
       portraitUV.x -= eyeGate * eyeChart.w * .026*eyeMotion.y*(1.-blink);
       vec4 portraitInk = texture2D(map,portraitUV);
       if (blink > 0.) portraitInk = mix(portraitInk,texture2D(eyeLids,vMapUv),lidMix);
+      // Feather out the stock ink using the two sides of this same nose.
+      // Keep both the tone and the shading in linear light through blinks.
+      vec2 nose = vMapUv * 1024. - vec2(512.,stockNoseY);
+      if (abs(nose.x) < 60. && nose.y > -110. && nose.y < 43.) {
+        float feather = (1. - smoothstep(38.,60.,abs(nose.x)))
+                      * smoothstep(-110.,-83.,nose.y) * (1. - smoothstep(22.,43.,nose.y));
+        vec3 tone = mix(texture2D(map,vec2(452./1024.,vMapUv.y)).rgb,
+                        texture2D(map,vec2(572./1024.,vMapUv.y)).rgb, .5+nose.x/120.);
+        vec2 ridge = vec2((nose.x+18.+.12*nose.y)/13.,(nose.y+27.)/33.);
+        vec2 lightTip = (nose+vec2(5.,15.))/vec2(15.,10.);
+        vec2 underTip = (nose-vec2(0.,3.))/vec2(34.,16.);
+        vec2 arc = vec2((nose.x+4.)/18.,(nose.y-4.+.015*nose.x*nose.x)/4.2);
+        tone *= 1. - vec3(.06,.13,.15)*exp(-dot(ridge,ridge))
+                   - vec3(.055,.125,.16)*exp(-dot(underTip,underTip))
+                   - vec3(.19,.28,.30)*exp(-dot(arc,arc));
+        tone = mix(tone,vec3(1.,.93,.85),.20*exp(-dot(lightTip,lightTip)));
+        portraitInk.rgb = mix(portraitInk.rgb,tone,feather);
+      }
       diffuseColor *= portraitInk;
     `).replace('#include <emissivemap_fragment>', `
       #ifdef USE_EMISSIVEMAP

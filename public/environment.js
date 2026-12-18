@@ -3,6 +3,7 @@
 root.ParallelEnvironment={build(T,world,h,o){
  const {box,sphere,cylinder,mesh,material}=h,rounded=h.roundedBox||box,env=o.environment||({home:'room',evgr:'residence',lake:'lagunita',green:'library',bookstore:'library',coho:'cafe',cantor:'gallery',anderson:'gallery',bing:'gallery',quad:'quad',white:'quad',rodin:'sculpture',aoerc:'court',stadium:'court',paloalto:'street',towncountry:'street',stanfordshopping:'street',calave:'street',menlopark:'street',burgess:'garden'}[o.place])||(o.kind==='class'?'classroom':'garden');
  const indoor=['room','cafe','library','gallery','classroom','cinema','party','memory-room','boardgame','karaoke','kitchen','studio','music-room','yoga-studio','dance-studio','shops','bookshop','workshop'].includes(env),wood=material('#ad8763'),stone=material('#ddc6a0'),cream=material('#f3efde'),metal=material('#4e615d'),green=material('#859668'),leaf=material('#718357'),glass=material('#b9d4d3');
+ if(o.manual&&o.position&&!indoor)return {environment:'campus-walk',indoor:false};
  // Subtle local grain, rather than large flat-colored furniture surfaces.
  const grain=document.createElement('canvas');grain.width=256;grain.height=256;const gc=grain.getContext('2d');gc.fillStyle='#e0d4c3';gc.fillRect(0,0,256,256);for(let i=0;i<180;i++){const y=i*31%256;gc.strokeStyle=i%3?'rgba(95,68,43,.10)':'rgba(255,255,255,.25)';gc.lineWidth=.5;gc.beginPath();gc.moveTo(0,y);gc.bezierCurveTo(70,y+Math.sin(i)*6,180,y+Math.cos(i)*4,256,y);gc.stroke();}const woodMap=new T.CanvasTexture(grain);woodMap.colorSpace=T.SRGBColorSpace;woodMap.wrapS=woodMap.wrapT=T.RepeatWrapping;wood.map=woodMap;wood.roughness=.58;
  const curve=(points,r,mat)=>mesh(new T.TubeGeometry(new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p))),32,r,8,false),mat);
@@ -496,6 +497,17 @@ root.ParallelEnvironment={build(T,world,h,o){
     else {rounded(.55,.72,.48,wood,x,.36,z);if(d.object==='books')for(let i=0;i<4;i++)rounded(.42,.055,.28,bookColors[i],x,.76+i*.055,z);if(d.object==='mug'){cylinder(.09,.07,.18,cream,x,.85,z);cylinder(.075,.075,.006,material('#644b35'),x,.943,z);const handle=mesh(new T.TorusGeometry(.044,.009,8,24),cream,x+.09,.86,z);handle.rotation.y=Math.PI/2;}if(d.object==='lamp'){cylinder(.13,.13,.035,metal,x,.75,z);cylinder(.016,.016,.38,metal,x,.94,z);mesh(new T.ConeGeometry(.18,.23,32),cream,x,1.20,z);}}
    }
    bookshelf(-4.8,-3.3);
+   if(o.manual&&o.position){
+    const x=ParallelSceneLayout.ROOM.standing.x;
+    const frame=material('#776047'),panel=material('#557b69'),inset=material('#698d77');
+    rounded(1.74,2.63,.13,frame,x,1.315,-4.45);
+    rounded(1.51,2.52,.13,panel,x,1.26,-4.36);
+    for(const y of [.61,1.68])rounded(1.23,y>1?1.08:.74,.045,inset,x,y,-4.273);
+    sphere(.065,material('#e6b467'),x+.53,1.13,-4.17);
+    sign(o.language==='en'?'EXIT   •   EVGR':'出门   ·   EVGR',x,1.77,-4.225,1.1);
+    const mat=material('#b07048');box(1.63,.024,.79,mat,x,.025,-3.77);
+    for(let i=0;i<7;i++)box(1.37,.008,.018,cream,x,.04,-4.05+i*.092);
+   }
    const rug=box(3.1,.025,4.3,fabric,0,.018,.4);for(let n=0;n<13;n++)box(2.95,.008,.017,cream,0,.035,-1.50+n*.31);
    for(const x of[-1.44,1.44])for(let n=0;n<14;n++)box(.14,.008,.016,cream,x,.036,-1.56+n*.3);
    rounded(2,.95,.13,wood,0,.50,-1.45);rounded(1.86,.72,.09,fabric,0,.59,-1.37);

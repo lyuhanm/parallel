@@ -11,6 +11,9 @@ const clamp = T.MathUtils.clamp;
 const gestures = new Set(['wave', 'nod', 'dance', 'cheer', 'talk']);
 const bothBusy = new Set(['photo','browse','tidy','guitar','paint','cook','bake','pottery']);
 const rightBusy = new Set(['write','puzzle','sing','basketball']);
+const freeMotion = new Set(['idle','walk','travel','social','talk']);
+const tau = 2*Math.PI;
+const follow = (value,target,dt,rate) => value+(target-value)*(1-Math.exp(-dt*rate));
 
 // Open the mouth along the signed lip seam measured from this exact atlas.
 // Use the bind position to gate the shader to the front facial patch. Ink and
@@ -24,7 +27,12 @@ function surfaceMotion({mesh, face, bones}) {
   const right = mesh.skeleton.bones.indexOf(bones.RightHand);
   const wrist = new V().setFromMatrixPosition(mesh.skeleton.boneInverses[right].clone().invert());
   const palm = new T.Vector4(wrist.x,wrist.y,wrist.z,0);
-  material.customProgramCacheKey = () => key + '-speech-wave-1';
+  // The atlas carries baked colour. Leave enough of it in the ambient term
+  // to retain skin tones, but let the scene's soft key describe the cheeks.
+  material.emissiveIntensity = .88;
+  material.color.multiplyScalar(1.62);
+  material.roughness = .9;
+  material.customProgramCacheKey = () => key + '-speech-wave-2';
   material.onBeforeCompile = function(shader, renderer) {
     eyes.call(this, shader, renderer);
     shader.uniforms.lipSeam = { value: seam };
@@ -52,6 +60,14 @@ function surfaceMotion({mesh, face, bones}) {
         float lx = lipPosition.x / lipSeam.z;
         float ly = vMapUv.y * 1024. - lipSeam.x - lipSeam.y * min(1., lx * lx);
         float gap = 0.;
+        // Only displace the painted corners, measured from this person's
+        // curved lip seam. Leave the centre and the resting smile intact.
+        if (lipPosition.y > .035 && abs(lx) < 1.4 && abs(ly) < 43.) {
+          float cornerLift = 7. * (eyeSmile-.25) * smoothstep(.2, .89, abs(lx))
+            * (1.-smoothstep(.95,1.4,abs(lx))) * (1.-smoothstep(9.,43.,abs(ly)));
+          ly += cornerLift;
+          portraitUV.y += cornerLift / 1024.;
+        }
         if (lipSeam.w > .001 && lipPosition.y > .035 && abs(lx) < 1. && abs(ly) < 74.) {
           gap = 29. * lipSeam.w * (1. - smoothstep(.12, 1., abs(lx)));
           float lift = clamp(ly, -.24 * gap, .76 * gap);
@@ -65,7 +81,14 @@ function surfaceMotion({mesh, face, bones}) {
           float teeth = smoothstep(9.,20.,gap) * (1.-smoothstep(.13,.24,depth/gap));
           lining = mix(lining, vec3(.82,.67,.52), teeth * (1.-smoothstep(.35,.75,abs(lx))));
           portraitInk.rgb = mix(portraitInk.rgb, lining, cover);
-        }`);
+        }`).replace('#include <roughnessmap_fragment>', `
+          #include <roughnessmap_fragment>
+          // Catch the existing studio reflection on the eyes. Follow the
+          // eyelids as they move so closed eyes stay matte.
+          vec2 cornea = vec2((abs(portraitUV.x-.5)/eyeChart.w-.5)/.18, fromY/.12);
+          float wet = (1.-smoothstep(.54,1.,length(cornea))) * (1.-blink) * eyeGate;
+          roughnessFactor = mix(roughnessFactor,.36,wet);
+        `);
   };
   material.needsUpdate = true;
   return {seam,palm};
@@ -122,6 +145,26 @@ const palmNormal = new V(.47,0,.88).cross(down).normalize();
 const indexSide = down.clone().cross(palmNormal).normalize();
 const handFrame = new Q().setFromRotationMatrix(new T.Matrix4().makeBasis(indexSide,down,palmNormal)).invert();
 
+// During stance the foot travels backwards in actor space at walking speed.
+// Solve the actual thigh and shin lengths for a level shoe, then roll the
+// toe slightly in the air. Opposite feet are half a cycle apart.
+function strideLeg(rig,i,cycle,reach,dip,weight) {
+  const phase=(cycle+i*.5)%1;
+  const swing=Math.max(0,phase*2-1);
+  const forward=reach*(phase<.5?1-phase*4:2*ease(swing)-1);
+  const lift=Math.sin(Math.PI*swing)**2*weight;
+  const knee=rig.knees[i].position,foot=rig.feet[i].position;
+  const a=Math.hypot(knee.y,knee.z),b=Math.hypot(foot.y,foot.z);
+  const drop=-knee.y-foot.y-dip-.069*lift;
+  const flex=Math.acos(clamp((drop*drop+forward*forward-a*a-b*b)/(2*a*b),-1,1));
+  const thigh=Math.atan2(forward,drop)+Math.atan2(b*Math.sin(flex),a+b*Math.cos(flex));
+  const upper=Math.atan2(knee.z,-knee.y)-thigh;
+  const lower=Math.atan2(foot.z,-foot.y)-thigh+flex;
+  rig.legs[i].rotation.set(upper,0,0);
+  rig.knees[i].rotation.set(lower-upper,0,0);
+  rig.feet[i].rotation.set(-lower+lift*(.11+.25*Math.cos(Math.PI*swing)),0,0);
+}
+
 export function createActor(world, options, x, z, instance) {
   const group = new T.Group();
   group.position.set(x,0,z);
@@ -133,6 +176,8 @@ export function createActor(world, options, x, z, instance) {
   const seed = globalThis.ParallelExpression?.seed([options.name,x,z].join('|')) ?? .31;
   const angle = seed * Math.PI * 2;
   let lastTime, blend = 0, active, start = null;
+  let speed=0,cycle=seed<.5 ? .25 : .75,previousX=x,previousZ=z;
+  let headTurn=0,eyesTurn=0;
   const inv = new Q(), aim = new Q(), temp = new Q(), orientation = new Q();
   const direction = new V(), local = new V(), pivot = new V(), pole = new V(), side = new V();
   const frame = new T.Matrix4();
@@ -295,6 +340,7 @@ export function createActor(world, options, x, z, instance) {
 
   function reset() {
     restoreCloth();
+    if (rig.seated||rig.lying) speed=0;
     for (const bone of Object.values(b)) bone.quaternion.identity();
     b.Hips.position.copy(hip0);
     model.scene.quaternion.identity();
@@ -397,6 +443,39 @@ export function createActor(world, options, x, z, instance) {
     return true;
   }
 
+  function stroll(dt,walking,free) {
+    const distance=Math.hypot(group.position.x-previousX,group.position.z-previousZ);
+    previousX=group.position.x;previousZ=group.position.z;
+    // Ignore teleports and changes of scene origin. A blocked walker should
+    // come to rest even if a key is held down.
+    const pace=walking&&dt>0&&distance<.42?Math.min(2.35,distance/dt):0;
+    speed=free?follow(speed,pace,dt,pace>speed?11:15):0;
+    if (speed<.008) { speed=0;return false; }
+    const cadence=1.09+.66*speed;
+    cycle=(cycle+dt*.5*cadence)%1;
+    const reach=Math.min(.265,.5*speed/(cadence*scale));
+    const step=Math.cos(tau*cycle),weight=ease(speed,0,.82);
+    const length=-rig.knees[0].position.y-rig.feet[0].position.y;
+    const dip=(length-Math.sqrt(length*length-reach*reach))*(.32+.68*step*step)+.004*weight;
+    b.Hips.position.y-=dip;
+    b.Spine.rotation.y=.063*step*weight;
+    b.Spine.rotation.x+=.036*weight;
+    b.Spine.rotation.z=.034*Math.sin(tau*cycle)*weight;
+    b.Head.rotation.x-=.031*weight;
+    b.Head.rotation.y-=.043*step*weight;
+    b.Head.rotation.z-=.66*b.Spine.rotation.z;
+    for (let i=0;i<2;i++){
+      strideLeg(rig,i,cycle,reach,dip,weight);
+      const sign=i?1:-1;
+      // The shoulder follows the opposite leg. Wrists lag the shoulders.
+      const swing=-sign*Math.cos(tau*cycle-.21);
+      rig.arms[i].rotation.x+=swing*reach*1.22;
+      rig.elbows[i].rotation.x+=weight*(-.22+.084*swing);
+      rig.wrists[i].rotation.x=.054*sign*weight*Math.cos(tau*cycle-.54);
+    }
+    return true;
+  }
+
   const lifted=new V(),rest=new V(),waveWrist=new Q(),waveTarget=[];
   function gesture(time) {
     if (closed || rig.lying) return;
@@ -467,19 +546,35 @@ export function createActor(world, options, x, z, instance) {
     const dt = lastTime == null ? .016 : clamp(time-lastTime,0,.05);
     lastTime = time;
     const sleeping = rig.lying || kind === 'sleep';
+    const free=!sleeping&&!rig.seated&&!rig.tools?.length&&freeMotion.has(rig.activityMotion||'idle');
     const speaking = !sleeping && (rig.talking || active === 'talk');
-    blend += ((speaking?1:0)-blend)*(1-Math.exp(-dt*9));
+    blend = follow(blend,speaking?1:0,dt,9);
     const e = globalThis.ParallelExpression?.sample(time,seed,blend,sleeping?'sleep':kind);
     const t = active ? time-(start ?? time) : 0;
     const w = ease(t,0,.42)*(1-ease(t,1.76,2.25));
+    // A brief side glance, a fixation, then a return. Eyes move first and
+    // the neck catches up. Keep the working gaze on instruments and books.
+    const beat=(time+seed*8.2)%(9.8+seed*2.8);
+    const glance=free?(ease(beat,1.38,1.49)-ease(beat,2.37,2.53)
+      -.78*(ease(beat,6.32,6.45)-ease(beat,6.92,7.08)))*(1-.75*blend)*(1-w):0;
+    const gaze=rig.gaze||0;
+    eyesTurn=follow(eyesTurn,gaze+.112*glance,dt,31);
+    headTurn=follow(headTurn,gaze+.084*glance,dt,6.7);
+    const accent=blend*ease(Math.sin(time*3.47+angle),.28,1);
+    const greeting=(active==='wave'||active==='cheer')?w:0;
+    const smile=sleeping?0:clamp(.25+.21*blend+.34*w+.074*accent+.064*Math.sin(time*1.3+angle),0,.92);
     model.eyes.update({
-      blink:sleeping?1:1-(e?.blink??1), lookX:(e?.gazeX||0)*100, lookY:(e?.gazeY||0)*100,
-      brow:(e?.browLift||0)*160+.22*w, smile:.25+.26*blend+.35*w
+      blink:sleeping?1:1-(e?.blink??1),
+      lookX:clamp((e?.gazeX||0)*61+3.6*(eyesTurn-headTurn)+.12*glance,-.69,.69),
+      lookY:(e?.gazeY||0)*100+.10*glance,
+      brow:(e?.browLift||0)*115+.18*w+.14*accent+.053*Math.sin(time*1.4+angle),
+      surprise:.26*greeting*(1-ease(t,.48,1.08))+.074*accent,smile
     });
     if (motion) {
-      const pulse = Math.max(0,Math.sin(time*13.4+angle)*.5+.33*Math.sin(time*19.1)+.33);
-      motion.palm.w = !sleeping && (active==='wave' || active==='cheer') ? w : 0;
-      motion.seam.w = sleeping?0:blend*(.04+.84*pulse*(.65+.35*Math.sin(time*4.7)**2));
+      const pulse = ease(Math.sin(time*20.3+angle+.84*Math.sin(time*4.7)),-.72,.95);
+      const phrase = ease(Math.sin(time*2.8+angle),-.99,-.62);
+      motion.palm.w = sleeping?0:greeting;
+      motion.seam.w = sleeping?0:blend*phrase*(.05+pulse*(.44+.26*accent+.11*Math.sin(time*9)));
     }
     if (rig.lying) {
       group.position.y = rig.baseY + .0015*Math.sin(time*1.15);
@@ -488,7 +583,18 @@ export function createActor(world, options, x, z, instance) {
     faceCentre.quaternion.identity();
     b.Spine.rotation.set(.011*Math.sin(time*1.7),0,0);
     b.Chest.rotation.set(0,0,0);
-    b.Head.rotation.set(e?.headNod||0,(rig.gaze||0)+.032*Math.sin(time*.39+angle),e?.headTilt||0);
+    b.Head.rotation.set(e?.headNod||0,headTurn+.032*Math.sin(time*.39+angle),e?.headTilt||0);
+    if (free) {
+      const breath=Math.sin(time*(1.48+.13*seed)+angle);
+      const shift=(.022*Math.sin(time*.9+angle)+.031*Math.sin(time*.47+angle*2))*(1-ease(speed,.05,.55));
+      const turn=.038*Math.sin(time*.68+angle)*(.45+.55*blend);
+      b.Spine.rotation.x=.013*breath;
+      b.Spine.rotation.z=shift;
+      b.Chest.rotation.set(.012*breath-.022*accent,turn,-.32*shift);
+      b.Head.rotation.x+=.043*accent-.019*breath;
+      b.Head.rotation.y-=.56*turn;
+      b.Head.rotation.z+=.024*Math.sin(time*1.18+angle)-.63*shift;
+    }
     if (rig.seated && ['study','class','journal'].includes(kind)) b.Head.rotation.x+=.085;
     if (active === 'nod') b.Head.rotation.x+=w*(.075+.105*Math.sin(t*7.2));
     if (active === 'dance') {
@@ -504,12 +610,13 @@ export function createActor(world, options, x, z, instance) {
     b.Hips.position.copy(hip0);
     model.scene.quaternion.identity();
     rig.wrists.forEach(wrist=>wrist.quaternion.identity());
-    const stroll = walking && !rig.seated;
+    // Athletic routines have their own timed steps and prop choreography.
+    const athletic = walking && !rig.seated && !free;
     const phase = time*(rig.activityMotion==='jog'?7.5:5);
     let floor = Infinity;
     for (let i=0; i<2; i++) {
       const k = i?1:-1;
-      if (stroll) {
+      if (athletic) {
         const s = Math.sin(phase)*k, swing = .34*s;
         const bend = .095+.43*Math.max(0,k*Math.cos(phase))**2;
         rig.legs[i].rotation.set(-swing-bend,0,0);
@@ -530,13 +637,22 @@ export function createActor(world, options, x, z, instance) {
         rig.knees[i].quaternion.identity();
         rig.feet[i].quaternion.identity();
         const emphasis = i ? (e?.gesture||0) : 0;
-        rig.arms[i].rotation.set(.018*Math.sin(time*.57+angle+i)-emphasis*.19,0,-k*.015);
-        rig.elbows[i].rotation.set(-.042-emphasis*.34,0,0);
+        if(free){
+          const loose=Math.sin(time*1.49+angle+i*.73);
+          rig.arms[i].rotation.set(.063+.022*loose-emphasis*.25,0,-k*(.051-.011*loose));
+          rig.elbows[i].rotation.set(-.163-emphasis*.49+.029*loose,0,-k*.027*emphasis);
+          rig.wrists[i].rotation.set(-.045*loose-emphasis*.09,k*.078*emphasis,0);
+        }else{
+          rig.arms[i].rotation.set(.018*Math.sin(time*.57+angle+i)-emphasis*.19,0,-k*.015);
+          rig.elbows[i].rotation.set(-.042-emphasis*.34,0,0);
+        }
       }
     }
-    if (stroll) {
+    if (athletic) {
       b.Hips.position.y -= floor;
       b.Spine.rotation.y = -.054*Math.sin(phase);
+    }
+    if (stroll(dt,walking,free)||athletic) {
       drape?.('walk',-Math.sin(rig.legs[0].rotation.x),-Math.sin(rig.legs[1].rotation.x));
     } else if (!rig.seated) drape?.('standing');
     if (!deferGestures) gesture(time);

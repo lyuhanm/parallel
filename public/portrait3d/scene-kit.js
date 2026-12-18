@@ -21,7 +21,10 @@ export function stock(options,index=0){
       return ext==='json'?response.json():response.arrayBuffer();
     };
     cast.set(key,Promise.all([resource('json'),resource('glb')])
-      .then(([description,glb])=>({...description,glb}))
+      // All seven stock atlases put the same angular nose mark 97px above
+      // the lip seam. Fitted portraits keep their own illustrated contours.
+      .then(([description,glb])=>({...description,glb,
+        face:{...description.face,stockNoseY:description.face.lipY-97}}))
       .catch(error=>{cast.delete(key);throw error;}));
   }
   return cast.get(key);

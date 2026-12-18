@@ -80,7 +80,7 @@ export function groundLevel(env,motion){
 }
 function grounding(T,world,actors,set,motion){
   const outdoor=!set.indoor,env=set.environment;
-  if(env==='preview')return;
+  if(env==='preview'||env==='campus-walk')return;
   const paved=outdoor&&!['court','picnic'].includes(env);
   const width=outdoor?14:12;
   const people=new Set(actors.map(p=>p.actor));
