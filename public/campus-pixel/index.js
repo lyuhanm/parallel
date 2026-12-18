@@ -19,17 +19,37 @@
    }
    return lifeManual()?lifeState().control.position||lifeNow().position:lifeNow().position;
  };
+ // Keep only coarse drawing instructions in this session. Never write these
+ // to a profile, local storage, a share card, the server or the service worker.
+ let ownerFit;
+ const peerFits=new Map();
+ function updateLooks(){
+   if(session?.map&&session.shell.isConnected&&mapMode==='pixel')session.map.sync(snapshot());
+ }
+ function rememberOwner(source,pixel){
+   if(!pixel||!source?.isOwner?.()||source.uid!==v9Me())return;
+   ownerFit={valid:source.isOwner,pixel};
+   updateLooks();
+ }
+ function rememberPeer(person,pixel){
+   if(!pixel||!person?.id||!person.image)return;
+   if(!world().some(p=>p.id===person.id&&p.image===person.image))return;
+   peerFits.set(person.id,{image:person.image,pixel});
+   updateLooks();
+ }
  const selfStyle=()=>{
    const trial=!v9Me()&&window.ParallelStudio?.look?.();
+   if(ownerFit&&!ownerFit.valid())ownerFit=null;
+   const pixel=trial||!state.profile.animeAvatar?'stock':ownerFit?.pixel;
    return [trial?.appearance??state.profile.avatarMeta?.appearance,
-     trial?.wardrobe??backend?.profile?.wardrobe??state.profile.wardrobe];
+     trial?.wardrobe??backend?.profile?.wardrobe??state.profile.wardrobe,pixel];
  };
  function ready(){
    return packagePromise??=import('./map.js').then(m=>(engine=m)).catch(e=>{packagePromise=null;throw e;});
  }
  let avatarKey,avatar;
  window.ParallelPixelMap={
-   ready,pet:()=>display.pet,
+   ready,rememberOwner,rememberPeer,season:()=>display.season,pet:()=>display.pet,
    drawSelf(ctx,pose,angle,time,x,y,height,options){
      if(!engine){ready().catch(()=>{});return false;}
      const profile=engine.look(...selfStyle());
@@ -52,7 +72,7 @@
  function updateFooter(shell){
    const foot=shell.parentElement.querySelector('.map-footer>span');
    if(foot){
-     const value=text('像素校园 · 虚拟位置，背景行人为装饰','Pixel campus · Virtual locations and decorative walkers');
+     const value=text('像素校园 · 点按人物查看形象，路人为示例','Pixel campus · Tap a person to view their look. Walkers are samples.');
      if(foot.textContent!==value)foot.textContent=value;
    }
    const count=document.getElementById('v15WorldCount');
@@ -109,13 +129,16 @@
    renderMap();
  }
  function snapshot(){
-   const self=lifeNow(),plan=moment(),[appearance,wardrobe]=selfStyle();
+   const self=lifeNow(),plan=moment(),[appearance,wardrobe,pixel]=selfStyle(),others=world();
+   const visible=new Map(others.map(p=>[p.id,p.image]));
+   for(const [id,fit] of peerFits)if(visible.get(id)!==fit.image)peerFits.delete(id);
    return {
      category:mapCategory,selected:mapSelected,
      self:{name:state.profile.name,position:positions(),activityKey:plan?.task||self.key,
        motion:!plan&&!lifeManual()&&self.origin&&self.destination?self:null,
-       activityLabel:plan?.title||v9Label(self),appearance,wardrobe},
-     peers:world().map(p=>({
+       activityLabel:plan?.title||v9Label(self),appearance,wardrobe,pixel},
+     peers:others.map(p=>({
+       pixel:peerFits.get(p.id)?.pixel,
        id:p.id,name:p.name,position:p.atHome?ParallelRandom.EVGR:p.position,atHome:p.atHome,paused:p.paused,
        activityKey:p.activityKey,activityLabel:p.activityLabel,appearance:p.appearance,wardrobe:p.wardrobe,
        motion:!p.atHome&&!p.human&&!p.paused?p.motion:null,
@@ -253,7 +276,7 @@
  const changeOwner=ParallelV9.onIdentity;
  ParallelV9.onIdentity=function(uid){
    // Never keep a previous account's map centre, people or appearance on screen.
-   leave();camera=null;avatarKey=avatar=null;display.pet='none';
+   leave();camera=null;avatarKey=avatar=null;ownerFit=null;peerFits.clear();display.pet='none';
    changeOwner.call(this,uid);
    if(mapMode==='pixel'&&currentView==='world')renderMap();
  };

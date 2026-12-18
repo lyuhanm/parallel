@@ -33,7 +33,7 @@ const campusPixels=(()=>{
    const shoes=ramp(p.shoes||'#e3b685');
    return {hair,skin,shirt,pants,shoes,iris,blush,liner};
  }
- function draw(p,colors,dir,step,walking,lift,blink,breathe,activity){
+ function draw(p,colors,dir,step,walking,lift,blink,breathe,activity,mirrored){
    const {hair:h,skin:s,shirt:c,pants:j,shoes:b,iris,blush,liner}=colors;
    const {top='sweater',bottom='trousers',shoeStyle='sneakers'}=p;
    const hoodie=top==='hoodie',jacket=top==='jacket',shirt=top==='shirt';
@@ -42,7 +42,10 @@ const campusPixels=(()=>{
    const side=dir===2,rear=dir>=3,angle=dir===1||dir===3,back=dir===4;
    const adorn=p.adorn||{};
    const style=p.style,is=(...keys)=>keys.includes(style);
-   const cloth=(side?4:5)+(adorn.build?Math.round(adorn.build*.5):0);
+   const cloth=(side?4:5)+Math.sign(adorn.build||0);
+   // The back and mirrored directions reverse the visible parting.
+   const part=Math.sign(adorn.part||0)*(mirrored!==rear?-1:1);
+   const spacing=Math.sign(adorn.spacing||0);
    // Action layers have extra headroom for umbrellas and space at both
    // sides for props. The actor still works on the original 44 × 44 grid.
    const width=activity?96:N,height=activity?72:N;
@@ -266,7 +269,7 @@ const campusPixels=(()=>{
    box(1-w,26+y,w*2-3,6,c[3]);box(1-w,27+y,1,4,c[4]);
    box(1-w,32+y,2*w-1,1,c[1]);box(1-w,33+y,2*w-1,1,c[2]);
    for(let i=2-w;i<w-1;i+=2)dot(i,33+y,c[3]);
-   if(!side&&!rear&&top==='sweater'){
+   if(!side&&!rear&&top==='sweater'&&adorn.flower){
      const d=angle?3:2;
      box(d,28+y,1,3,white);box(d-1,29+y,3,1,white);dot(d,29+y,0xf5b24f);
      box(1-w,26+y,3,1,c[5]);
@@ -338,95 +341,166 @@ const campusPixels=(()=>{
      streak(x,v+1,2,2);
    }
 
+   function spectacles(eyes,v){
+     const tinted=adorn.glasses==='tinted',square=adorn.glasses==='square';
+     const frame=tinted?0x282031:square?0x655046:0x91644a;
+     if(side)box(X(0),Y(v-2),5,1,frame);
+     else box(X(eyes[0]+2),Y(v-1),eyes[1]-eyes[0]-3,1,frame);
+     for(const xx of eyes){
+       const x=X(xx),y=Y(v);
+       const r=square?3:2;
+       box(x-r,y-3,2*r+1,1,frame);box(x-r,y+2,2*r+1,1,frame);
+       box(x-3,y-2,1,4,frame);box(x+3,y-2,1,4,frame);
+       if(tinted){
+         box(x-2,y-2,5,4,0x453c56);box(x-2,y-2,5,2,0x595674);
+         box(x-1,y-2,2,1,0xafaabe);dot(x-2,y-1,0xafaabe);
+       }else dot(x-2,y-2,0xfff0cc);
+     }
+   }
+   function catHead(){
+     const cream=0xfffbf1,tuft=0xf4eadf,shadow=0xd9cbd0;
+     const fur=(x,y,w,d,col)=>oval(X(x),Y(y),w,d,col);
+     // Paired ear tips turn edge-on in profile. The ear backs stay cream.
+     for(const k of [1,-1]){
+       const x=side?(k>0?5:-3):angle?(k>0?8:-5):k*8;
+       for(let i=0;i<9;i++){
+         const u=x-k*Math.floor(i/4),r=Math.floor((i+1)*(side ? .37 : .5));
+         box(X(u-r),Y(i+3),2*r+1,1,k>0?tuft:cream);
+         if(!rear&&i>1&&i<8&&(!side||k<0))
+           box(X(u-r+1),Y(i+3),2*r-1,1,i<5?0xe5959c:0xf4bab0);
+       }
+     }
+     fur(0,16,11,9,shadow);fur(0,15,11,9,tuft);
+     fur(-1,15,10,8,cream);
+     for(const k of [-1,1]){
+       if(side&&k===1)continue;
+       for(const [r,v] of [[11,15],[12,18],[10,21],[7,23]]){
+         box(X(k*r-(k<0?1:3)),Y(v),5,1,shadow);
+         box(X(k*r-2),Y(v-1),5,1,k>0?tuft:cream);
+         fur(8*k,v-2,3,1,k>0?tuft:cream);
+       }
+     }
+     const mark=part*(side?1:3)+(side?4:angle?2:0);
+     fur(mark,9,3,2,mix(tuft,shadow,.52));
+     dot(X(mark-1),Y(12),tuft);dot(X(mark+2),Y(11),shadow);
+     box(X(mark-2),Y(6),3,1,cream);dot(X(mark-2),Y(5),cream);
+     if(side)box(X(-4),Y(6),2,3,0xe9a0a2);
+     if(rear)return;
+     const muzzle=side?10:angle?4:0;
+     const eyes=side?[7]:angle?[0,7]:[-4-spacing,4+spacing];
+     fur(muzzle,19,side?2:4,2,cream);
+     for(const xx of eyes){
+       const x=X(xx),v=Y(16);
+       if(blink||activity?.emotion==='laugh'||activity?.reading){
+         box(x-1,v,3,1,ink);dot(x+1,v+1,ink);
+       }else{
+         const edge=mix(iris,ink,.66);
+         box(x-1,v-1,3,2,edge);box(x,v,2,2,edge);
+         dot(x-1,v-1,0xffffff);dot(x+1,v-1,mix(edge,tuft,.29));
+         dot(x-1,v+1,mix(edge,tuft,.51));dot(x,v+1,mix(iris,0xa77953,.46));
+       }
+       const d=xx<=0||side?-1:1;
+       box(x+2*d-1,v+2,3,1,0xf9cec5);
+       if(!angle||d<0){
+         box(x+4*d-1,v+3,4,1,0xc5acaa);box(x+5*d-1,v+5,3,1,0xc5acaa);
+       }
+     }
+     box(X(muzzle-1),Y(18),3,1,0xe68d91);dot(X(muzzle),Y(19),0xb3636b);
+     dot(X(muzzle),Y(20),0xae7067);
+     for(const k of side?[-1]:[-1,1]){
+       dot(X(muzzle+k),Y(21),0x875558);dot(X(muzzle+2*k),Y(20),0xb08073);
+     }
+     if(activity?.speaking||lift>1)box(X(muzzle-1),Y(21),2,1,0xe28789);
+     if(p.glasses===true)spectacles(eyes,16);
+   }
    if(style==='double_buns'){bun(side?4:8,8,4);bun(side?-7:-8,8,4)}
-   if(style==='coils')lock(-1,14,12,10,2);
+   if(style==='coils')lock(0,12,10,8,2);
    // Ears, warm half-tone around the jaw and one clipped highlight.
    const faceX=side?2:angle?1:0;
    const skin=(x,v,w,d,t)=>oval(X(x),Y(v),w,d,s[t]);
-   const ears=side?[]:angle?[-8]:[-9,9];
-   for(const x of ears){skin(x,19,1,2,1);skin(x,18,1,1,3);dot(X(x),Y(19),blush)}
-   const cheekWidth=(side?8:9)+(adorn.face?Math.round(adorn.face*.5):0);
-   skin(faceX,16,cheekWidth,9,1);skin(faceX,16,cheekWidth,8,2);
-   skin(faceX,15,8,8,3);skin(faceX,19,7,4,3);
-   if(!rear){
-     skin(faceX-2,14,5,4,4);
-     box(X(faceX-5),Y(15),9,5,s[3]);
-     if(side){const n=adorn.nose?Math.round(adorn.nose*.5):0;box(X(10),Y(18),2+n,2,s[2]);dot(X(11+n),Y(18),s[4])}
-     const eyes=side?[7]:angle?[0,7]:[-4,4];
-     const emotion=activity?.emotion;
-     const joy=emotion==='laugh',surprise=emotion==='wow',shy=emotion==='shy',thought=emotion==='think';
-     for(const xx of eyes){
-       const x=X(xx),v=Y(17);
-       box(x-1,v-(surprise||thought&&xx>0?3:2),3,1,mix(liner,s[3],.24));
-       if(joy){
-         dot(x-1,v+1,liner);dot(x,v,liner);dot(x+1,v+1,liner);
-       }else if(activity?.reading){
-         box(x-1,v+1,3,1,liner);box(x,v+2,2,1,mix(iris,0x24162a,.55));
-         dot(x-1,v+2,s[5]);
-       }else if(shy){
-         box(x-1,v+1,3,1,liner);dot(x,v+2,liner);
-       }else if(blink){box(x-1,v+1,3,1,liner);dot(x,v,liner)}
-       else{
-         const shadow=mix(iris,0x24162a,.55);
-         box(x-1,v,3,1,liner);box(x-1,v+1,1,2,s[5]);box(x,v,2,3,shadow);
-         dot(x,v,0xfffdf0);dot(x+1,v+2,mix(iris,0xf89f5b,.29));
-       }
-       if(!blink&&!joy&&!shy&&!activity?.reading&&adorn.eyes>0){dot(x-1,v+1,iris);if(adorn.eyes>1)dot(x-1,v+2,liner)}
-       if(!blink&&adorn.eyes<0)box(x,v+2,2,1,s[3]);
-       const cheek=x+(xx<=0||side?-2:1);
-       box(cheek-1,v+3,3,1,blush);
-       if(shy||joy)box(cheek-1,v+4,3,1,mix(blush,0xff6357,.4));
-       if(surprise)dot(x-1,v+1,mix(iris,0x24162a,.55));
-       if(p.freckles){dot(cheek,v+3,s[1]);dot(cheek-2,v+4,s[1])}
-     }
-     const mouth=X(side?9:angle?4:0);
-     if(p.beard){
-       const beard=mix(h[2],s[2],.28);
-       oval(mouth-(side?3:1),Y(22),side?3:4,2,beard);
-       box(mouth-2,Y(21),4,2,s[2]);
-       if(!side)box(mouth-1,Y(23),2,1,h[3]);
-     }
-     const lip=mix(0x872f3b,ink,.39);
-     if(!side){
-       box(mouth-1,Y(21),3,lift>1?2:1,lip);
-       if(!lift){dot(mouth-2,Y(20),s[1]);dot(mouth+2,Y(20),s[1])}
-     }
-     else box(mouth-1,Y(21),2,1,lip);
-     if(lift>1)dot(mouth,Y(22),0xfa8b68);
-     if(!side){dot(mouth+1,Y(19),s[2]);dot(mouth-1,Y(20),s[4])}
-     if(joy&&activity?.action==='chat'&&!activity.speaking){
-       box(mouth-1,Y(21),3,1,lip);dot(mouth,Y(22),lip);
-     }else if(joy||activity?.speaking){
-       const r=side?1:joy?2:1;
-       box(mouth-r,Y(21),r*2+1,2,lip);
-       box(mouth-r+1,Y(22),2*r-1,1,0xff937d);
-       if(joy)box(mouth-r+1,Y(21),r*2-1,1,white);
-     }else if(surprise){
-       box(mouth-1,Y(20),3,3,lip);
-       dot(mouth,Y(22),0xff9f87);
-     }else if(shy||thought){
-       box(mouth-2,Y(20),side?2:5,2,s[3]);
-       box(mouth-1,Y(21),2,1,lip);
-     }
-     if(p.glasses){
-       const frame=adorn.glasses==='round'?0x7c4e34:0x332836;
+   if(style==='cat')catHead();
+   else humanFace();
+   function humanFace(){
+     const shape=Math.sign(adorn.face||0),ears=side?[]:angle?[-8]:[-9,9];
+     for(const x of ears){skin(x,19,1,2,1);skin(x,18,1,1,3);dot(X(x),Y(19),blush)}
+     const cheekWidth=(side?8:9)+shape;
+     skin(faceX,16,cheekWidth,9,1);skin(faceX,16,cheekWidth,8,2);
+     skin(faceX,15,8+shape,8,3);skin(faceX,19,7+shape,4,3);
+     if(!rear){
+       skin(faceX-2,14,5,4,4);
+       box(X(faceX-5),Y(15),9,5,s[3]);
+       if(side){const n=adorn.nose?1:0;box(X(10),Y(18),2+n,2,s[2]);dot(X(11+n),Y(18),s[4])}
+       const eyes=side?[7]:angle?[-spacing,7]:[-4-spacing,4+spacing];
+       const emotion=activity?.emotion;
+       const joy=emotion==='laugh',surprise=emotion==='wow',shy=emotion==='shy',thought=emotion==='think';
        for(const xx of eyes){
-         const x=X(xx),v=Y(18);
-         box(x-2,v-3,5,1,frame);box(x-2,v+2,5,1,frame);
-         box(x-3,v-2,1,4,frame);box(x+3,v-2,1,4,frame);
-         if(adorn.glasses==='square'){box(x-3,v-3,7,1,frame);box(x-3,v+2,7,1,frame)}
-         dot(x-2,v-2,0xfff0cc);
+         const x=X(xx),v=Y(17);
+         box(x-1,v-(surprise||thought&&xx>0?3:2),3,1,mix(liner,s[3],.24));
+         if(joy){
+           dot(x-1,v+1,liner);dot(x,v,liner);dot(x+1,v+1,liner);
+         }else if(activity?.reading){
+           box(x-1,v+1,3,1,liner);box(x,v+2,2,1,mix(iris,0x24162a,.55));
+           dot(x-1,v+2,s[5]);
+         }else if(shy){
+           box(x-1,v+1,3,1,liner);dot(x,v+2,liner);
+         }else if(blink){box(x-1,v+1,3,1,liner);dot(x,v,liner)}
+         else{
+           const shadow=mix(iris,0x24162a,.55);
+           box(x-1,v,3,1,liner);box(x-1,v+1,1,2,s[5]);box(x,v,2,3,shadow);
+           dot(x,v,0xfffdf0);dot(x+1,v+2,mix(iris,0xf89f5b,.29));
+         }
+         if(!blink&&!joy&&!shy&&!activity?.reading&&adorn.eyes>0){dot(x-1,v+1,iris);if(adorn.eyes>1)dot(x-1,v+2,liner)}
+         if(!blink&&adorn.eyes<0)box(x,v+2,2,1,s[3]);
+         const cheek=x+(xx<=0||side?-2:1);
+         box(cheek-1,v+3,3,1,blush);
+         if(shy||joy)box(cheek-1,v+4,3,1,mix(blush,0xff6357,.4));
+         if(surprise)dot(x-1,v+1,mix(iris,0x24162a,.55));
+         if(p.freckles){dot(cheek,v+3,s[1]);dot(cheek-2,v+4,s[1])}
        }
-       if(side)box(X(0),Y(16),5,1,frame);
-       else box(X(angle?2:-1),Y(17),3,1,frame);
+       const mouth=X(side?9:angle?4:0);
+       if(p.beard){
+         const beard=mix(h[2],s[2],.28);
+         oval(mouth-(side?3:1),Y(22),side?3:4,2,beard);
+         box(mouth-2,Y(21),4,2,s[2]);
+         if(!side)box(mouth-1,Y(23),2,1,h[3]);
+       }
+       const lip=mix(0x872f3b,ink,.39);
+       if(!side){
+         const r=adorn.mouth>0?2:1;
+         box(mouth-r,Y(21),2*r+1,lift>1?2:1,lip);
+         if(!lift&&(adorn.mouth??0)>=0){dot(mouth-r-1,Y(20),s[1]);dot(mouth+r+1,Y(20),s[1])}
+       }
+       else box(mouth-1,Y(21),2,1,lip);
+       if(lift>1)dot(mouth,Y(22),0xfa8b68);
+       if(!side){dot(mouth+1,Y(19),s[2]);dot(mouth-1,Y(20),s[4]);if(adorn.nose)dot(mouth,Y(19),s[2])}
+       if(joy&&activity?.action==='chat'&&!activity.speaking){
+         box(mouth-1,Y(21),3,1,lip);dot(mouth,Y(22),lip);
+       }else if(joy||activity?.speaking){
+         const r=side?1:joy?2:1;
+         box(mouth-r,Y(21),r*2+1,2,lip);
+         box(mouth-r+1,Y(22),2*r-1,1,0xff937d);
+         if(joy)box(mouth-r+1,Y(21),r*2-1,1,white);
+       }else if(surprise){
+         box(mouth-1,Y(20),3,3,lip);
+         dot(mouth,Y(22),0xff9f87);
+       }else if(shy||thought){
+         box(mouth-2,Y(20),side?2:5,2,s[3]);
+         box(mouth-1,Y(21),2,1,lip);
+       }
+       if(p.glasses===true)spectacles(eyes,18);
      }
    }
 
    // Individual fringe lengths measured from the crown. Rotate the hair
    // line with the eyes, exposing a temple at three-quarter and profile.
-   if(style!=='bald'){
+   if(!is('bald','cat')){
      const crew=is('buzz','fade','mohawk'),tall=style==='mohawk';
-     const fringe=style==='fringe'||style==='bob';
+     const straightBangs=long&&['full','straight'].includes(adorn.fringe);
+     const fringe=straightBangs||style==='fringe'||style==='bob';
+     const parted=style==='parted',quiff=style==='quiff',swept=quiff||style==='sweep';
+     const split=!straightBangs&&(parted||swept||is('straight','waves','low_pony','high_pony'));
+     const dir=part||(mirrored!==rear?-1:1);
+     const seam=(swept?part*4:part*3)+(side?6:angle?3:0);
      const radius=crew?9:10;
      const centre=side?-1:0;
      const tips=fringe?[19,18,14,14,14,14,13,14,14,14,14,14,13,14,13,14,14,17,19]:
@@ -438,9 +512,24 @@ const campusPixels=(()=>{
        const dx=i+centre;
        const edge=Math.abs(i);
        const q=Math.sqrt(1-(edge/(radius+.2))**2);
-       const top=round(15-(crew?8:9.6)*q);
+       const offset=i-seam;
+       // A rising quiff exposes the forehead. A sweep hangs over one
+       // temple, while the two banks of a parted fringe curve outwards.
+       const ridge=quiff?3.2:parted?1.65:swept?1.25:0;
+       const lift=ridge*q*(swept?(dir*offset<0?1:0):1);
+       const notch=split&&Math.abs(offset)<2?1:0;
+       const top=round(15-(crew?8:9.6)*q-lift+notch);
        const key=i-(side?6:angle?4:0);
        let end=tips[Math.max(0,Math.min(18,key+9))];
+       if(split&&!rear&&Math.abs(key)<=7){
+         const distance=Math.abs(offset);
+         if(swept)end=dir*offset>=0?10+round(distance*.63):
+           quiff?9+round(distance*.26):10+Math.min(4,round(distance*.65));
+         else end=(parted?10:11)+Math.min(4,round(distance*.69));
+         if(parted&&adorn.narrowPart)end=Math.min(15,11+distance+(distance%3?0:1));
+         if(parted&&distance===5&&!adorn.narrowPart)end++;
+         if(!parted&&long&&adorn.fringe==='side'&&offset*dir<0)end+=1;
+       }
        if(rear)end=round(16+q*(long?10:8))-(angle&&i>=6?(i-5):0);
        else if(side&&dx<2)end=round(17+6*q);
        else if(angle&&i<-5)end=20+round((9+i)*.3);
@@ -454,7 +543,54 @@ const campusPixels=(()=>{
        if(end>top+4&&i%4!==0)dot(X(dx),Y(end-2),h[2]);
        if(!crew&&end>top+7&&i%4===1)box(X(dx),Y(top+4),1,3,h[2]);
      }
-     if(!crew){
+     if(split){
+       const pivot=Math.max(-7,Math.min(7,seam+centre));
+       const crown=quiff?4:parted||swept?5:6;
+       const height=side?crown+2:crown;
+       if(!rear){
+         for(const sign of [-1,1]){
+           const reach=Math.min(8,9-pivot*sign);
+           for(let m=1;m<=reach;m++){
+             const x=pivot+sign*m;
+             const valley=round(2*(1-Math.sin(Math.PI*m/reach)));
+             const v=height+valley+1+(quiff&&sign===dir?2:0);
+             dot(X(x),Y(v),h[m===4&&sign<0?5:4]);
+             if(m>2&&m<reach)dot(X(x),Y(v+2),h[sign<0?3:2]);
+           }
+         }
+         box(X(pivot),Y(height+2),1,quiff?2:3,h[1]);
+         if(quiff||swept){
+           const u=side?3:-dir*3,z=quiff?4:6;
+           lock(u,z+2,4,2,3);lock(u+dir,z+1,3,2,3);
+           streak(u-1,z-1,3,4);streak(u-2,z,2,5);streak(u-3,z+1,2,4);
+           streak(u+1,z+1,3,4);
+           if(!quiff&&!side&&part){
+             const x=pivot-6*dir;
+             for(let i=0;i<4;i++)streak(x-i*dir-1,11+i,3,2);
+           }
+         }else if(parted&&!side){
+           for(const k of [-1,1]){
+             const edge=pivot+k*5;
+             if(Math.abs(edge)>8)continue;
+             streak(edge-1,12,3,2);streak(edge-1,13,2,3);
+             streak(edge,14,1,2);
+           }
+         }
+       }else{
+         for(const k of [-1,1]){
+           for(let m=1;m<8;m++){
+             const dx=round(pivot*.6)+k*m;
+             if(Math.abs(dx)<9)dot(X(dx),Y(8+round(m*m*.085)),h[4]);
+             if(m===2||m===5){
+               const v=17+m%3;
+               box(X(k*m),Y(v),1,long?5:3,h[2]);
+               dot(X(k*(m+1)),Y(v-1),h[2]);
+               dot(X(k*(m-1)),Y(v+(long?5:3)),h[2]);
+             }
+           }
+         }
+       }
+     }else if(!crew){
        streak(-6,9,3,4);streak(-3,8,5,4);streak(-5,9,2,5);streak(3,9,2,4);
        if(!fringe&&style!=='slick'){
          lock(-3,7,3,1,3);streak(-4,6,3,4);streak(-5,7,2,4);
@@ -496,14 +632,27 @@ const campusPixels=(()=>{
        }
      }
      if(is('coils','curls','locs','waves')){
-       const r=style==='coils'?3:2;
+       const r=2;
        for(let i=-2;i<=2;i++){
-         const xx=i*4,yy=(style==='coils'?7:9)+Math.abs(i)*2;
+         const xx=i*4,yy=style==='coils'?8+Math.abs(i):9+Math.abs(i)*2;
          curl(xx,yy,r);
          if(style==='coils')curl(xx-1,yy-1,r,2);
        }
-       if(style==='coils'){curl(-11,16,3);if(!side)curl(10,16,3)}
+       if(style==='coils'){curl(-9,13,2);if(!side)curl(9,13,2);if(!rear&&!side){lock(-2,12,1,2,3);streak(-3,14,2,1)}}
        if(style==='locs')for(let i=-5;i<=5;i+=3)lock(i,12,1,2,2);
+     }
+     // Use the sides of the fitted haircut which fall in front of the shoulders.
+     if(long&&!rear&&!side&&adorn.frontLocks?.length===2){
+       for(const k of [-1,1]){
+         if(!adorn.frontLocks[(mirrored?-k:k)<0?0:1])continue;
+         const x0=k*(angle&&k>0?9:8),x1=k*(angle&&k>0?6:4);
+         for(let v=20;v<=29;v++){
+           const q=(v-20)/9;
+           const x=round(x0+(x1-x0)*q+(waves ? .95*Math.sin(q*Math.PI*2) : 0)+sway*q*.7);
+           streak(x-1,v,3,1);streak(x-1,v,2,3);
+           if(v===23||v===27)streak(x-1,v,1,4);
+         }
+       }
      }
      if(side||angle){
        const ear=side?1:-5;
@@ -572,7 +721,7 @@ const campusPixels=(()=>{
    let family=families.get(profile);
    // Dressing controls can edit a profile in place. Invalidate its frames
    // and dye ramps together, without touching any other walker.
-   const outfit=[profile.top,profile.shirt,profile.bottom,profile.pants,profile.shoeStyle,profile.shoes,profile.hair,profile.style,profile.glasses,profile.adorn&&JSON.stringify(profile.adorn)].join('|');
+   const outfit=[profile.top,profile.shirt,profile.bottom,profile.pants,profile.shoeStyle,profile.shoes,profile.hair,profile.skin,profile.eyes,profile.freckles,profile.beard,profile.style,profile.glasses===true,profile.adorn&&JSON.stringify(profile.adorn)].join('|');
    if(!family||family.outfit!==outfit){
      family={outfit,colors:palette(profile),frames:new Map()};families.set(profile,family);
    }
@@ -585,7 +734,7 @@ const campusPixels=(()=>{
    const breathe=activity?.breathe??(pose==='stand'&&t%2.7>1.68?-1:0);
    const key=[direction,pose,step,lift,+blink,breathe,activity?.key].join(',');
    if(!family.frames.has(key)){
-     const cells=draw(profile,family.colors,Math.min(direction,8-direction),step,walking,lift,blink,breathe,activity);
+     const cells=draw(profile,family.colors,Math.min(direction,8-direction),step,walking,lift,blink,breathe,activity,direction>4);
      if(family.frames.size>=40)family.frames.delete(family.frames.keys().next().value);
      family.frames.set(key,activity?bake(cells,direction>4,96,72):bake(cells,direction>4));
    }

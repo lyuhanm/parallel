@@ -159,6 +159,30 @@ def build(ref, path):
         raise ValueError('Portrait exceeds the model size limit')
 
 
+def pixel_traits(ref, face):
+    """Quantize the same fitted geometry for the map's 44-pixel drawing."""
+    if ref.feline:
+        return dict(style='cat', hair=hexcolor(ref.patch), skin=hexcolor(ref.skin),
+                    eyes=hexcolor(ref.iris), frames='none')
+    def level(value, lo, hi):
+        return -1 if value < lo else 1 if value > hi else 0
+    cut = ref.cut['variant']
+    frames = 'tinted' if ref.tint else (ref.glasses or 'none')
+    jaw = ref.jaw / ref.width
+    return dict(style='low_pony' if cut == 'tied' else cut,
+                part=level(ref.part, -.045, .045), frames=frames,
+                fringe=ref.cut.get('fringe', 'open'),
+                frontLocks=[bool(side['front']) for side in ref.cut.get('sides', [])],
+                narrowPart=bool(cut == 'parted' and ref.cut.get('span', .2) < .08),
+                earrings=bool(ref.drops), necklace=bool(ref.m.get('necklace')),
+                skin=hexcolor(ref.skin), hair=hexcolor(ref.hair[1]), eyes=hexcolor(ref.iris),
+                face=-1 if jaw < .829 else 2 if jaw > .859 else 0,
+                eyeSize=level(ref.pose[1], .041, .048),
+                spacing=level(ref.gap / ref.width, .856, .963),
+                nose=int(ref.nose_height > .077),
+                mouth=level(ref.mouth_width, .151, .18), beard=face['beard'])
+
+
 def generate(source, destination):
     with Image.open(source,formats=('WEBP','JPEG','PNG')) as original:
         if original.width!=original.height or not 256<=original.width<=4096 or getattr(original,'is_animated',False):
@@ -173,5 +197,6 @@ def generate(source, destination):
         raise ValueError('Uncertain face landmarks')
     path = Path(destination)/'avatar.glb'
     build(ref, path)
-    return json.dumps(dict(face=landmarks(path.parent, ref),skin=hexcolor(ref.skin),
+    face = landmarks(path.parent, ref)
+    return json.dumps(dict(face=face,skin=hexcolor(ref.skin),pixel=pixel_traits(ref, face),
                            wardrobe=ref.wardrobe,style=ref.style),allow_nan=False)

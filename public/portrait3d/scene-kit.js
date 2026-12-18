@@ -4,19 +4,14 @@ import * as T from '../vendor/three-r180.js';
 import {GLTFLoader} from '../vendor/avatar-loader.js';
 import {wardrobeFor,loadKit} from './wardrobe.js';
 import {makeEyeMotion} from './eyes.js';
-import {upgrade,clear,fitParticipant,constrained} from './portrait.js';
+import {upgrade,clear,fitParticipant,readyOwner} from './portrait.js';
 import {createActor} from './actor.js';
 
+import {castName} from './identity.js';
+export {castName};
+export {sky,veneer,groundLevel,illuminate} from './lighting.js';
+export {desktop} from './desktop.js';
 const cast=new Map();
-const styles=['long','short','bob','curly','tied'];
-export function castName({appearance:a={},id,name}={},index=0){
-  a=a||{};
-  let seed=0;
-  for(const c of String(id||name||index))seed=(Math.imul(seed,31)+c.codePointAt(0))>>>0;
-  const style=styles.includes(a.hairStyle)?a.hairStyle:styles[index?seed%4+1:0];
-  if(a.glasses&&a.glasses!=='none')return ['long','bob','tied'].includes(style)?'long-glasses':'glasses';
-  return style;
-}
 export function stock(options,index=0){
   const key=castName(options,index);
   if(!cast.has(key)){
@@ -85,10 +80,14 @@ export async function instantiate({glb,face,skin},kit,wardrobe,signal){
     return {scene,bones,mesh,face,eyes,clothes,dispose};
   }catch(error){dispose();throw error;}
 }
-export async function prepare(options,signal){
+export async function prepare(options,signal,source){
   const people=[options,...(options.preview?[]:options.participants||[])];
-  const [kit,...models]=await Promise.all([loadKit(),...people.map((person,i)=>
-    stock(person,i).catch(()=>stock({})))]);
+  let cached;
+  const [kit,...models]=await Promise.all([loadKit(),...people.map(async(person,i)=>{
+    if(i===0&&!options.preview&&!options.remoteOnly)cached=await readyOwner(source,signal);
+    signal.throwIfAborted();
+    return cached&&i===0?cached:stock(person,i).catch(()=>stock({}));
+  })]);
   signal.throwIfAborted();
   const instances=[];
   try{
@@ -111,22 +110,40 @@ export async function prepare(options,signal){
     actors[index].userData.replace(instance);
   }
   function personalize(container,source,abort,valid){
-    if(options.preview)return;
+    if(options.preview&&!options.remoteOnly)return;
     const current=()=>valid()&&source?.isOwner();
-    if(current()){
+    if(current()&&cached){
+      container.dataset.portrait='strands';
+      globalThis.ParallelPixelMap?.rememberOwner?.(source,cached.pixel);
+    }else if(current()){
       upgrade(container,source,options,{abort,replace:model=>replace(0,model,current)},current);
     }
     // Only use already-authorized public illustrations for visible participants.
-    if(!constrained()&&globalThis.Worker&&globalThis.WebAssembly&&(people.length>1||options.remoteOnly)){
+    if(!globalThis.Worker||!globalThis.WebAssembly){
+      if(options.remoteOnly)options.onMatch?.(false);
+      return;
+    }
+    if(people.length>1||options.remoteOnly){
       const peerValid=options.peerSession||globalThis.ParallelV9?.session?.();
       if(!peerValid)return;
       const fresh=()=>valid()&&peerValid();
       (async()=>{
         for(let i=options.remoteOnly?0:1;i<people.length&&fresh();i++){
           try{
-            const model=await fitParticipant(options.remoteOnly?options.remote:people[i],signal,fresh);
-            if(model)await replace(i,model,fresh);
-          }catch{ /* Keep the fitted cast if sharing is disabled or the portrait disappears. */ }
+            const model=await fitParticipant(options.remoteOnly?options.remote:people[i],signal,fresh,
+              options.remoteOnly?options.illustration:undefined);
+            if(model){
+              await replace(i,model,fresh);
+              const peer=options.remoteOnly?options.remote:people[i];
+              if(fresh()){
+                if(options.remoteOnly)container.dataset.portrait='strands';
+                globalThis.ParallelPixelMap?.rememberPeer?.(peer,model.pixel);
+              }
+            }
+          }catch{ /* A missing illustration leaves the detailed catalogue character in place. */ }
+          finally{
+            if(options.remoteOnly&&fresh())options.onMatch?.(container.dataset.portrait==='strands');
+          }
         }
       })();
     }

@@ -1,3 +1,4 @@
+import {hasGlasses,stockTraits,walkerAppearance} from '../portrait3d/identity.js';
 import {terrain,oblique,ground} from './terrain.js';
 import {drawLifeSprite,campusPetPark} from './sprites.js';
 
@@ -7,16 +8,25 @@ export const metres=({lng,lat})=>[(lng+122.16972)*88400,(37.42872-lat)*111200];
 export const ll=([x,y])=>({lng:x/88400-122.16972,lat:37.42872-y/111200});
 const styles={short:'short',long:'straight',tied:'high_pony',curly:'curls',bob:'bob'};
 const dye=(c,fallback)=>typeof c==='string'&&/^#[0-9a-f]{6}$/i.test(c)?c:fallback;
-export function look(appearance,wardrobe){
+export function look(appearance,wardrobe,pixel){
  const a=appearance||{},w=wardrobe||{};
+ const fit=pixel==='stock'?stockTraits(a):pixel;
+ const style=a.hairStyle==='short'&&a.bangStyle==='straight'?'fringe':
+   a.hairStyle==='long'&&a.hairWave>.016?'waves':
+   Object.hasOwn(styles,a.hairStyle)?styles[a.hairStyle]:'waves';
+ const frames=fit?.frames??a.glasses;
  return {
-   style:a.hairStyle==='short'&&a.bangStyle==='straight'?'fringe':
-     a.hairStyle==='long'&&a.hairWave>.016?'waves':
-     Object.hasOwn(styles,a.hairStyle)?styles[a.hairStyle]:'waves',
-   skin:dye(a.skinColor,'#f3c3a3'),hair:dye(a.hairColor,'#624037'),eyes:dye(a.eyeColor,'#49352e'),glasses:a.glasses===true,
+   style:fit?.style||style,skin:dye(fit?.skin??a.skinColor,'#fdd1b3'),
+   hair:dye(fit?.hair??a.hairColor,'#5f3e30'),eyes:dye(fit?.eyes??a.eyeColor,'#4e3122'),
+   glasses:hasGlasses(frames),beard:!!fit?.beard,
    top:w.top||'sweater',bottom:w.bottom||'trousers',shoeStyle:w.shoeStyle||'sneakers',
-   shirt:dye(w.color,'#92a777'),pants:dye(w.bottomColor,'#454955'),shoes:dye(w.shoes,'#f6ead9'),
-   adorn:{face:a.faceShape==='round'?2:0,eyes:a.eyeScale>1.12?1:0,glasses:'round',
+   shirt:dye(w.color,'#8c9c76'),pants:dye(w.bottomColor,'#4b5361'),shoes:dye(w.shoes,'#f4efdf'),
+   adorn:{frontLocks:fit?.frontLocks,fringe:fit?.fringe??a.bangStyle,narrowPart:!!fit?.narrowPart,
+          necklace:!!fit?.necklace,earrings:!!fit?.earrings,
+          face:fit?.face??(a.faceShape==='round'?2:0),eyes:fit?.eyeSize??(a.eyeScale>1.12?1:0),
+          glasses:frames==='tinted'?'tinted':frames==='square'?'square':'round',
+          part:fit?.part??(a.hairPart==='left'?-1:a.hairPart==='right'?1:0),
+          spacing:fit?.spacing??0,nose:fit?.nose??0,mouth:fit?.mouth??0,
           build:w.proportion==='petite'?-1:w.proportion==='tall'?1:0}
  };
 }
@@ -71,18 +81,78 @@ function loadCampus(){
    .catch(e=>{scenery=null;throw e;});
 }
 const crowd=Array.from({length:14},(_,i)=>{
- const p=look({
-   skinColor:['#eba782','#f0c7a7','#b77a56','#ebc3ae','#d69874'][i%5],
-   hairColor:['#844c35','#372d3a','#996139','#252a37','#704046','#503833','#cf9345'][i%7],glasses:i%4===1
- },{
+ return look(walkerAppearance(i),{
    color:['#eb6c64','#418c8f','#efb748','#8263a8','#6186c4','#c270a5','#9e4b38'][i%7],
    bottomColor:i%4===2?'#3c636a':'#3c3849',bottom:i%6===3?'skirt':'trousers',top:i%3?'hoodie':'sweater'
- });
- p.style=['bob','short','bun','coils','waves','fringe','high_pony','fade','tousled','braid','low_pony','pixie','curls','slick'][i];
- p.adorn.bag=i%3===0;if(i%5===3)p.adorn.hat='cap';
- return p;
+ },'stock');
 });
-const byDepth=(a,b)=>a.y-b.y;
+// Every decorative walker owns one route, outfit and phase for the whole visit.
+// The camera selects which routes to draw without restarting or recasting them.
+export function walkerField(paths){
+ const routes=paths.map(path=>{
+   const pace=path.kind==='lane'&&path.seed%3===0?5:path.seed%4===0?3.2:1.6;
+   const action=pace===5?'bike':pace>3?'run':path.seed%3?'walk':'dog';
+   return {path,pace,action,profile:crowd[path.seed%crowd.length]};
+ });
+ const active=new Set(),visits=new Map();
+ let nextCheck=0,first=true;
+ return function sample(t,point,w,h,cameraMoved=false){
+   const frame=[];
+   const goal=clamp(Math.ceil(w*h/53000),4,11);
+   const padding=140;
+   let seen=0;
+   function project(route){
+     const {xy,toward}=stroll(route.path,t*route.pace);
+     const [x,y]=point(xy);
+     if(!visible(x,y,w,h,padding))return;
+     return {route,x,y,toward,inside:visible(x,y,w,h,0)};
+   }
+   for(const route of active){
+     const walker=project(route);
+     if(!walker){active.delete(route);continue;}
+     frame.push(walker);
+     if(walker.inside){seen++;visits.set(route,t);}
+   }
+   // Keep even closely spaced people through zoom-out. Distance tests are
+   // admission rules only. Remove a route only beyond the overscan border.
+   if(!first&&!cameraMoved&&t<nextCheck)return frame;
+   nextCheck=t+1.5;
+   if(seen>=goal&&frame.length>=goal*2)return frame;
+   const reserve=[],incoming=[];
+   for(const route of routes){
+     if(active.has(route))continue;
+     const walker=project(route);
+     if(!walker)continue;
+     (walker.inside?incoming:reserve).push(walker);
+   }
+   // Prepare people outside the frame before the next drag reveals them.
+   // If a fast swipe exposes a new region, fill its edges in the same paint.
+   if(seen<goal){
+     const distance=p=>Math.min(p.x,w-p.x,p.y,h-p.y);
+     // Backtracking to a recently visited street should reveal familiar people.
+     const latest=p=>visits.get(p.route)??-1;
+     if(!first)incoming.sort((a,b)=>latest(b)-latest(a)||distance(a)-distance(b));
+     for(const walker of incoming){
+       const {x,y}=walker;
+       if(x<22||x>w-22||y<55||y>h-27)continue;
+       if(first&&Math.abs(x-w/2)<65&&Math.abs(y-h/2)<80)continue;
+       if(frame.some(p=>Math.hypot(p.x-x,p.y-y)<86))continue;
+       active.add(walker.route);visits.set(walker.route,t);frame.push(walker);
+       if(++seen>=goal)break;
+     }
+   }
+   first=false;
+   for(const walker of reserve){
+     if(frame.length>=goal*2)break;
+     if(frame.some(p=>Math.hypot(p.x-walker.x,p.y-walker.y)<110))continue;
+     active.add(walker.route);frame.push(walker);
+   }
+   return frame;
+ };
+}
+// Paint real avatars above examples to match their hit priority.
+const layer=item=>item.self?2:item.route?0:1;
+const byDepth=(a,b)=>layer(a)-layer(b)||a.y-b.y;
 const selectedPlaces=['white','quad','hoover','lake','church','green','oval','evgr','coho','bookstore','stadium','cantor'];
 const categories={learning:'#466ca4',social:'#b4533c',art:'#82548b',outdoors:'#15715d'};
 function tag(parent,type,name,label){
@@ -103,15 +173,34 @@ function placeNode(node,x,y){
 }
 const visible=(x,y,w,h,pad=25)=>x>=-pad&&y>=-pad&&x<w+pad&&y<h+pad;
 
+// Interpret a pointer sequence once, so returning to the starting position
+// after a drag or lifting the second finger of a pinch cannot count as a tap.
+export function mapGesture(){
+ let start,slop,dragged=false;
+ return {
+   begin(point,touch,additional){
+     if(additional){dragged=true;return;}
+     start=point;slop=touch?9:5;dragged=false;
+   },
+   move([x,y]){
+     if(start&&Math.hypot(x-start[0],y-start[1])>=slop)dragged=true;
+     return dragged;
+   },
+   cancel(){dragged=true;},
+   suppress(detail){return dragged&&detail!==0;}
+ };
+}
+
 export async function mount(box,{signal,text,display,places,clock,initial,onCamera,coordinates,switchStreet,fallback}){
  const {paint,paths}=await loadCampus();
  if(signal.aborted||!box.isConnected)return;
  const board=tag(box,'div','pixel-board');
  board.tabIndex=0;board.setAttribute('role','group');
- board.setAttribute('aria-label',text('拖动或用方向键移动，加减键缩放','Drag or use arrows to pan, plus or minus to zoom'));
+ board.setAttribute('aria-label',text('点击人物查看 2D 和 3D 形象，拖动或用方向键移动，加减键缩放','Select an avatar for 2D and 3D views. Drag or use arrows to pan, plus or minus to zoom'));
  const land=tag(board,'canvas','pixel-land');
  const scene=tag(board,'canvas','pixel-actors');
  land.setAttribute('aria-hidden','true');scene.setAttribute('aria-hidden','true');
+ const examples=tag(board,'div','pixel-walkers');
  const markers=tag(board,'div','pixel-markers');
  const ctx=scene.getContext('2d');
  if(!ctx)throw Error('2D graphics unavailable');
@@ -134,8 +223,9 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
  panel.setAttribute('aria-label',panelName);
  lighting.title=panelName;lighting.setAttribute('aria-label',panelName);lighting.setAttribute('aria-expanded','false');
  let w,h,dpr,ox,oy,z=initial.z,center=metres(initial),timeOfDay;
- let interact=false,frame,timer,visibleMap=true,changed=true,paintNeeded=true,drawPeople=true;
- let selected,category,lights=[],ambient=[];
+ let frame,timer,visibleMap=true,changed=true,paintNeeded=true;
+ let selected,category,lights=[];
+ const walkers=walkerField(paths);
  const reduce=matchMedia('(prefers-reduced-motion: reduce)');
  const point=xy=>{const [x,y]=oblique(xy,display.flat);return [ox+x*z,oy+y*z];};
  const location=(x,y)=>ground([(x-ox)/z,(y-oy)/z],display.flat);
@@ -326,22 +416,27 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
      placeNode(node,x,y);
    }
  }
- function buildWalkers(t){
-   ambient=[];
-   if(!display.life||z<.55)return;
-   const cells=new Set(),goal=clamp(Math.ceil(w*h/53000),4,11);
-   const centerBias=(x,y)=>Math.abs(x-w/2)<65&&Math.abs(y-h/2)<80;
-   for(const path of paths){
-     const pace=path.kind==='lane'&&path.seed%3===0?5:path.seed%4===0?3.2:1.6;
-     const {xy}=stroll(path,t*pace);
-     const [x,y]=point(xy);
-     if(!visible(x,y,w,h,-33)||y<h*.13||y>h*.90||centerBias(x,y))continue;
-     const cell=Math.floor(x/125)+','+Math.floor(y/111);
-     if(cells.has(cell)||ambient.some(p=>Math.hypot(x-p.x,y-p.y)<83))continue;
-     cells.add(cell);
-     ambient.push({x,y,path,pace,action:pace===5?'bike':pace>3?'run':path.seed%3?'walk':'dog',profile:crowd[(ambient.length+path.seed)%crowd.length]});
-     if(ambient.length===goal)break;
-   }
+ // Panning never changes the simulated position or forces the camera back.
+ const locate=tag(box,'button','pixel-return');
+ const compass=tag(locate,'span','pixel-direction','↑');compass.setAttribute('aria-hidden','true');
+ tag(locate,'span','',text('找回我','Find me'));
+ locate.hidden=true;
+ on(locate,'click',()=>{
+   const person=people.get('')?.person;
+   if(!person)return;
+   const {pos}=motionFor(person,Date.now(),coordinates);
+   if(!valid(pos))return;
+   const [x,y]=metres(pos);
+   if(Math.abs(x)>1720||Math.abs(y)>1490){switchStreet(pos);return;}
+   focus({...pos,z:Math.max(1.35,z)});
+   board.focus({preventScroll:true});
+ });
+ function showDirection(x,y,height){
+   const clipped=x<16||x>w-16||y<height*.65||y>h-48;
+   locate.hidden=!clipped;
+   if(!clipped)return;
+   const degrees=Math.round(Math.atan2(x-w/2,h/2-y)*180/Math.PI);
+   compass.style.transform='rotate('+degrees+'deg)';
  }
  function drawSky(t){
    ctx.save();
@@ -372,22 +467,45 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
    }
    ctx.restore();
  }
- function animate(t,now){
+ // Keep hit areas below real people and landmarks, even while an example
+ // is hovered. A button follows a route, never an index in the draw queue.
+ const walkerButtons=new Map();
+ function trackWalker(route,x,y,size,depth){
+   let button=walkerButtons.get(route);
+   if(!button){
+     const index=crowd.indexOf(route.profile);
+     if(index<0)return;
+     button=tag(examples,'button','pixel-walker');
+     button.dataset.example=String(index);
+     const label=text('虚构示例 ','Fictional example ')+String(index+1).padStart(2,'0');
+     button.setAttribute('aria-label',label+' · 2D / 3D');
+     button.setAttribute('aria-haspopup','dialog');
+     tag(button,'span','pixel-example-label',label);
+     button.addEventListener('click',e=>{
+       e.preventDefault();e.stopPropagation();
+       if(!signal.aborted&&display.life&&!button.hidden)window.ParallelStudio?.walker?.(route.profile,index);
+     });
+     walkerButtons.set(route,button);
+   }
+   const tab=visible(x,y,w,h,0)?0:-1;
+   if(button.tabIndex!==tab)button.tabIndex=tab;
+   if(button.pixelHeight!==size){
+     button.pixelHeight=size;button.style.setProperty('--scale',Math.round(size)+'px');
+   }
+   if(button.depth!==depth){button.depth=depth;button.style.zIndex=String(depth);}
+   placeNode(button,x,y);
+ }
+ function animate(t,now,cameraMoved){
    ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
    const paintQueue=[];
    const spriteSize=clamp(51*Math.sqrt(z),37,87);
    let near=0;
    if(display.life){
-     if(!interact&&(drawPeople||t>lastReview+7)){
-       drawPeople=false;lastReview=t;
-       const stillNear=ambient.filter(item=>visible(...point(stroll(item.path,t*item.pace).xy),w,h,-10)).length;
-       if(stillNear<Math.min(ambient.length*.6,3)||!ambient.length)buildWalkers(t);
-     }
-     for(const item of ambient){
-       const {xy,toward}=stroll(item.path,t*item.pace);
-       const [x,y]=point(xy),[dx,dy]=oblique(toward,display.flat);
-       if(!visible(x,y,w,h,64))continue;
-       near++;paintQueue.push({...item,x,y,yaw:Math.atan2(dx,dy),size:spriteSize*.83});
+     for(const {route,x,y,toward,inside} of walkers(t,point,w,h,cameraMoved)){
+       if(!visible(x,y,w,h,spriteSize+16))continue;
+       const [dx,dy]=oblique(toward,display.flat);
+       if(inside)near++;
+       paintQueue.push({route,profile:route.profile,action:route.action,x,y,yaw:Math.atan2(dx,dy),size:spriteSize*.83});
      }
    }
    display.stride=null;
@@ -395,11 +513,10 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
    for(const entry of people.values()){
      const {person,node,self,profile}=entry;
      const {pos,action,toward}=motionFor(person,now,coordinates);
-     if(!valid(pos)){node.hidden=true;continue;}
+     if(!valid(pos)){node.hidden=true;if(self)locate.hidden=true;continue;}
      let [x,y]=point(metres(pos));
-     node.hidden=!visible(x,y,w,h,48);
-     if(node.hidden)continue;
-     if(self&&display.motion&&!reduce.matches&&['walk','run','bike'].includes(action))display.stride=action;
+     const size=self?spriteSize*1.13:spriteSize;
+     if(self)showDirection(x,y,size);
      if(!self){
        const step=Math.max(41,spriteSize*.8);
        let j=0;
@@ -411,7 +528,11 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
      }
      placed.push([x,y]);
      const [dx,dy]=toward?oblique(toward,display.flat):[0,0];
-     const size=self?spriteSize*1.13:spriteSize;
+     // Resolve collisions before culling. A neighbour leaving the viewport
+     // must not change another person's slot while the camera is in motion.
+     node.hidden=!visible(x,y,w,h,size+30);
+     if(node.hidden)continue;
+     if(self&&!locate.hidden&&display.motion&&!reduce.matches&&['walk','run','bike'].includes(action))display.stride=action;
      placeNode(node,x,y);
      if(entry.size!==size){node.style.setProperty('--scale',Math.round(size)+'px');entry.size=size;}
      const wave=entry.waving>performance.now()||(!person.paused&&action==='stand'&&t%13<2.2&&self);
@@ -419,8 +540,12 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
    }
    setLabel(box,'data-walkers',String(near));
    paintQueue.sort(byDepth);
+   const activeWalkers=new Set();
    for(const item of paintQueue){
-     const {x,y,profile,action,yaw,size,self}=item;
+     const {x,y,profile,action,yaw,size,self,route}=item;
+     if(route&&visible(x,y,w,h,size)){
+       activeWalkers.add(route);trackWalker(route,x,y,size,activeWalkers.size);
+     }
      if(self){
        ctx.fillStyle='#fffdeea8';ctx.beginPath();ctx.ellipse(x,y+1,size*.32,size*.094,0,0,Math.PI*2);ctx.fill();
        ctx.strokeStyle='#1d836d';ctx.lineWidth=2;ctx.stroke();
@@ -428,9 +553,13 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
      ctx.fillStyle='#37283255';ctx.beginPath();ctx.ellipse(x,y,size*.2,size*.052,0,0,Math.PI*2);ctx.fill();
      drawLifeSprite(ctx,profile,action,yaw,t,x,y,size,{rain:display.weather==='rain'});
    }
+   for(const [route,node] of walkerButtons){
+     if(activeWalkers.has(route)||pressed===node)continue;
+     node.remove();walkerButtons.delete(route);
+   }
    drawSky(display.eco?0:t);
  }
- let lastReview=0,elapsed=0,lastFrame=0;
+ let elapsed=0,lastFrame=0;
  function draw(now){
    frame=null;
    if(signal.aborted||!box.isConnected||document.hidden||!visibleMap||!w||!h)return;
@@ -440,14 +569,14 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
    if(playing)elapsed+=Math.min(display.eco?280:110,now-lastFrame)/1000;
    lastFrame=now;
    try{
+     const cameraMoved=paintNeeded;
      if(paintNeeded){
        offset();
        const config={...display,daylight:timeOfDay,night:timeOfDay==='night',z,ox,oy,w,h,dpr};
        paint(land,config);lights=config.climateLights;
        paintNeeded=false;designPins();
-       if(!interact){buildWalkers(elapsed);lastReview=elapsed;}
      }
-     animate(elapsed,Date.now());
+     animate(elapsed,Date.now(),cameraMoved);
    }catch{fallback();return;}
    if(playing)timer=setTimeout(()=>{if(!frame&&!signal.aborted)frame=requestAnimationFrame(draw);},display.eco?190:53);
  }
@@ -468,47 +597,69 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
        people.set(id,entry);
      }
      const {node,badge}=entry;
-     const appearance=look(person.appearance,person.wardrobe);
+     const appearance=look(person.appearance,person.wardrobe,person.pixel);
      if(own)appearance.adorn.pet=display.pet;
      const key=JSON.stringify(appearance);
      if(entry.key!==key){entry.key=key;entry.profile=appearance;if(own)showPet();}
      entry.person=person;
-     setLabel(node,'data-nine',own?'scene':person.canMeet?'meet':'viewPeer');
+     setLabel(node,'data-nine',own?'scene':'viewPeer');
      if(!own)setLabel(node,'data-id',id);
      const title=String(person.name||text('分身','Avatar'));
      const info=person.badge||person.activityLabel;
      setLabel(node,'title',[title,info].filter(Boolean).join(' · '));
-     setLabel(node,'aria-label',own?text('查看我的 3D 分身','View my 3D avatar'):text('查看分身 ','View avatar ')+title);
+     setLabel(node,'aria-label',own?text('查看我的 2D 和 3D 分身','View my 2D and 3D avatar'):text('查看 2D 和 3D 分身 ','View 2D and 3D avatar ')+title);
      setText(badge,title+(own?' · '+text('你','You'):''));
    }
    for(const [id,entry] of people)if(!keep.has(id)){entry.node.remove();people.delete(id);}
    updateOptions();invalidate();
  }
- const down=new Map();
+ const down=new Map(),tap=mapGesture();
+ let pressed=null;
  const fromPointer=e=>{const r=board.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];};
  function gesture(){
    const [[x,y],[u,v]=[x,y]]=[...down.values()];
    return [(x+u)/2,(y+v)/2,Math.hypot(x-u,y-v)];
  }
+ // The app handles user and landmark clicks at document capture time.
+ // Swallow synthetic clicks after a map drag before those handlers can run.
+ on(window,'click',event=>{
+   if(board.contains(event.target)&&tap.suppress(event.detail)){
+     event.preventDefault();event.stopImmediatePropagation();
+   }
+ },{capture:true});
  on(board,'pointerdown',event=>{
-   if(event.target.closest('button')||event.button!==0||down.size>=2)return;
-   setOpen(false);down.set(event.pointerId,fromPointer(event));board.setPointerCapture(event.pointerId);
-   interact=true;board.classList.add('dragging');
+   if(event.button!==0||down.size>=2)return;
+   const point=fromPointer(event);
+   tap.begin(point,event.pointerType==='touch',down.size>0);
+   if(!down.size)pressed=event.target.closest('button');
+   setOpen(false);down.set(event.pointerId,point);
+   // Capture on the pressed button so a moving walker cannot change under
+   // a fingertip between pointerdown and pointerup.
+   const target=down.size===1&&pressed?pressed:board;
+   target.setPointerCapture(event.pointerId);
  });
  on(board,'pointermove',event=>{
    if(!down.has(event.pointerId))return;
+   const point=fromPointer(event);
+   if(!tap.move(point))return;
+   board.classList.add('dragging');
    const [x,y,dist]=gesture(),target=location(x,y);
-   down.set(event.pointerId,fromPointer(event));
+   down.set(event.pointerId,point);
    const [a,b,size]=gesture(),[u,v]=oblique(target,display.flat);
-   const scale=dist>5?clamp(z*size/dist,.47,4.2):z;
+   const scale=dist>5?clamp(z*size/dist,Math.max(.47,w/3680,h/2700),4.2):z;
    pan(ground([u-(a-w/2)/scale,v-(b-h/2)/scale],display.flat),scale);
  });
  const up=e=>{
-   if(!down.delete(e.pointerId)||down.size)return;
-   interact=false;board.classList.remove('dragging');invalidate(true);
+   if(!down.delete(e.pointerId))return;
+   if(e.type==='pointerup')tap.move(fromPointer(e));else tap.cancel();
+   if(down.size)return;
+   pressed=null;
+   board.classList.remove('dragging');
  };
- for(const type of ['pointerup','pointercancel','lostpointercapture'])on(board,type,up);
+ // A peer can leave while pressed. Lost capture then targets the document.
+ for(const type of ['pointerup','pointercancel','lostpointercapture'])on(window,type,up,{capture:true});
  on(board,'wheel',event=>{
+   if(down.size)tap.cancel();
    event.preventDefault();zoom(Math.exp(-clamp(event.deltaY,-180,180)*.003),...fromPointer(event));
  },{passive:false});
  on(board,'keydown',event=>{

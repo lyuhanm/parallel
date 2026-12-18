@@ -9,29 +9,56 @@ A device without WebGL shows an activity illustration.
 
 ## Where the data goes
 
+- Real 2D portraits come from the saved avatar image, via the current
+  account or the authorized peer endpoint. Viewing a person never calls
+  image generation. Only visitors and labelled sample walkers use SVG art.
 - The signed-in owner's current square illustration is fitted in a dedicated
   browser worker. New illustrations enter the same path. The worker runs
   Python with Pyodide and transfers a GLB to the renderer. Geometry and the
   original image stay on device during fitting. No AI or migration is required.
   Existing 2D generation and outfit-saving permissions and costs still apply.
-- Only the current owner's model is reused, keyed by session and image. The
-  cache expires five minutes after the last preview closes, or immediately
-  on an identity change. Participant fitting uses only visible, same-origin
+- The owner has a five-minute in-memory model cache after the last view
+  closes. A single encrypted tab-session record can also restore the model
+  on reload for up to two hours. Its decryption requires the same signed-in
+  account and original illustration, both validated again by the app.
+  The record holds no raw image, key or account ID. It is discarded on
+  sign-out, account change, mismatch or invalid data. Storage failures fall
+  back to local fitting. No participant model is put into tab storage.
+  Participant fitting uses only visible, same-origin
   community portrait routes with matching IDs and existing server checks.
   It never reuses another participant's model in a later scene. Jobs are
   serialized. Switching accounts disposes renderers and pending jobs.
-- On phones and constrained networks the owner can explicitly request
-  matching. Other participants retain detailed stock models on those devices.
+- Matching runs automatically on supported phones and desktops, including
+  cellular and data-saving connections. It runs on demand for the open 3D
+  scene, never for the entire map. A map detail card displays the same
+  authorized illustration used for fitting. Cards release their temporary
+  image URLs when closed. Built-in walkers have separate sample artwork.
+  If artwork is missing or cannot be fitted, the detailed stock rig remains.
   The first match downloads roughly 30 MiB of uncompressed runtime packages.
   Stock GLBs and map geometry are requested on demand. The service worker
   caches public assets only. It excludes generated models, personal images,
   fitting runtime files and API responses.
 - The pixel campus uses bundled OpenFreeMap / OpenMapTiles / OpenStreetMap
   geography under ODbL 1.0. See public/assets/maps/stanford/NOTICE.json.
-  Anonymous ambient walkers are decoration. Only existing authorized
+  Anonymous walkers open illustrated sample cards. Only existing authorized
   community results can open another person's card. Visitors can try outfits,
   see the same look on the map, and play a scripted conversation. The
   sample sends no messages and resets on reload or sign-in.
+- When a fit succeeds, the same hair cut, part, frame shape, skin and
+  eye colours, and quantized facial measurements drive the map sprite
+  and local diary. The owner's encrypted record includes these parameters.
+  Other people's drawing parameters are memory-only. Before a
+  fit, the map uses saved traits or the visitor's stock cast. The tiny
+  sprites simplify the portrait. Other accounts use their visible profile
+  until a matching authorized portrait is fitted in a shared view.
+- Panning and zooming preserve nearby background walkers with their
+  original route and appearance. If the owner leaves the viewport, the
+  direction indicator recentres the map only when clicked.
+- The activity preview uses the live scene renderer with a local choice
+  of activity. It leaves schedules, encounters and chat history unchanged.
+  The same room details, rig interactions and default camera framing apply
+  when that activity is selected by a real schedule. The instruments and
+  karaoke props are visual and never start audio playback.
 - The optional seven-day planner, preferences and diary are local to this
   browser and scoped by account. Notes and opt-in cues from new, successfully
   sent human messages use bilingual rules. No chat transcript is imported.

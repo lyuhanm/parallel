@@ -1,4 +1,4 @@
-// One job per worker. The input is only the signed-in user's existing illustration.
+// One job per worker. The input is one existing, authorized illustration.
 // Assets, source and wheels come from the application origin. Only the in-memory
 // filesystem sees the decoded bytes and the generated GLB.
 import {loadPyodide} from './runtime/314.0.8/pyodide.mjs';
@@ -27,7 +27,7 @@ from generate import generate
 generate('/tmp/portrait', '/tmp')
 `));
   const glb = py.FS.readFile('/tmp/avatar.glb').buffer;
-  self.postMessage({stage:'ready',face:data.face,skin:data.skin,glb},[glb]);
+  self.postMessage({stage:'ready',face:data.face,skin:data.skin,pixel:data.pixel,glb},[glb]);
 }
 self.onmessage = ({data}) => {
   self.onmessage=null;

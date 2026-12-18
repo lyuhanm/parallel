@@ -71,6 +71,28 @@ document.addEventListener('click',e=>{
   }
 },true);
 document.addEventListener('change',e=>{if(e.target.id!=='photoInput')return;e.stopImmediatePropagation();readPhoto(e.target.files?.[0]).catch(error=>toast(error.message));},true);
-// Restore only the generated result; original photos are never retrieved from the server.
-async function restoreGeneratedAvatar(){const uid=window.ParallelAuth?.user?.id||null,epoch=window.ParallelAuth?.epoch||0;try{if(state.profile.animeAvatar&&state.profile.avatarMeta?.appearance)return;const result=await api('/api/avatar/current');if(uid!==(window.ParallelAuth?.user?.id||null)||epoch!==(window.ParallelAuth?.epoch||0))return;if(result.image?.startsWith('data:image/webp;base64,')){state.profile.animeAvatar=result.image;state.profile.avatarMeta={id:result.avatarId,model:result.model,styleVersion:result.styleVersion,appearance:result.appearance};save();render(currentView);}}catch{}}
+// Only the authenticated owner's saved illustration is eligible for the
+// portrait card and local fitting. No photo, avatar creation or AI endpoint.
+let restoringArtwork;
+async function restoreGeneratedAvatar(){
+  const uid=window.ParallelAuth?.user?.id,epoch=window.ParallelAuth?.epoch;
+  const current=()=>!!uid&&uid===window.ParallelAuth?.user?.id&&epoch===window.ParallelAuth?.epoch&&
+    backend?.authenticated&&backend.user?.id===uid;
+  if(!current())return;
+  const previous=state.profile.animeAvatar,version=state.profile.avatarMeta?.id;
+  const imageOK=image=>typeof image==='string'&&/^data:image\/(?:png|webp|jpeg);base64,[a-z0-9+/]+=*$/i.test(image);
+  if(version&&version===backend.avatar?.currentId&&imageOK(previous))return previous;
+  if(restoringArtwork?.uid===uid&&restoringArtwork.epoch===epoch)return restoringArtwork.promise;
+  const ticket={uid,epoch};restoringArtwork=ticket;
+  ticket.promise=(async()=>{
+    const result=await api('/api/avatar/current');
+    if(!current()||previous!==state.profile.animeAvatar||version!==state.profile.avatarMeta?.id)return;
+    if(!imageOK(result?.image))return;
+    state.profile.animeAvatar=result.image;
+    state.profile.avatarMeta={id:result.avatarId,model:result.model,styleVersion:result.styleVersion,appearance:result.appearance};
+    save();render(currentView);
+    return result.image;
+  })().catch(()=>undefined).finally(()=>{if(restoringArtwork===ticket)restoringArtwork=null;});
+  return ticket.promise;
+}
 render(currentView);restoreGeneratedAvatar();

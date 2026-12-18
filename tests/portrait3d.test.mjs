@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {upgrade,clear,fitParticipant} from '../public/portrait3d/portrait.js';
+import {upgrade,clear,fitParticipant,participantArt} from '../public/portrait3d/portrait.js';
 
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 const ui=read('public/v9.js');
@@ -114,18 +114,16 @@ test('page and modal share one local job, failure retains the scene and retry st
   assert.equal(workers[1].closed,true);
 });
 
-test('mobile and data-saving connections wait for a click, invalid input never reaches the worker',async t=>{
+test('mobile and data-saving connections automatically fit, invalid input never reaches the worker',async t=>{
   const {workers,open}=preview(t,{saveData:true});
   const invalid=open({...profile,image:'https://example.invalid/photo'});
   await invalid.button.onclick();
   assert.match(invalid.button.textContent,/Retry/);
   const a=open();
-  assert.match(a.button.textContent,/30 MB/);
-  assert.equal(workers.length,0);
-  const pending=a.button.onclick();
   assert.equal(workers.length,1);
+  assert.equal(a.button.disabled,true);
   clear();
-  await pending;
+  await tick();
 });
 
 test('changing image or session cancels the older job even for the same owner',async t=>{
@@ -190,4 +188,79 @@ test('only authorized participant routes can queue behind an owner fit, cancelle
   first.abort();
   await assert.rejects(c,{name:'AbortError'});
   assert.ok(workers.every(w=>w.closed));
+});
+
+test('a portrait card and the mobile renderer share one authorized response scoped to its version',async t=>{
+  const {workers}=preview(t,{saveData:true,type:'cellular'});
+  const person={id:'fixture',image:'/api/community/portrait/fixture/v2-hoodie-%23c633ff'};
+  const {signal}=new AbortController();
+  let calls=0;
+  t.mock.method(globalThis,'fetch',async (url,opts)=>{
+    assert.equal(url,person.image);
+    assert.equal(opts.cache,'no-store');
+    assert.equal(opts.redirect,'error');
+    assert.equal(opts.credentials,'same-origin');
+    calls++;
+    return new Response(Uint8Array.of(7,8,9),{headers:{'Content-Type':'image/png'}});
+  });
+  const current=()=>true,art=participantArt(person,signal,current);
+  assert.equal((await art).blob.type,'image/png');
+  await fitParticipant({...person,id:'other'},signal,current,art);
+  await fitParticipant({...person,image:person.image+'3'},signal,current,art);
+  await fitParticipant(person,signal,()=>false,art);
+  assert.equal(workers.length,0);
+  const fitting=fitParticipant(person,signal,current,art);
+  await tick();
+  assert.equal(workers.length,1);
+  assert.deepEqual([...workers[0].bytes],[7,8,9]);
+  workers[0].message('ready');
+  await fitting;
+  assert.equal(calls,1);
+});
+
+test('no card artwork for expired sessions, denied access or non-portrait responses',async t=>{
+  const peer={id:'user',image:'/api/community/portrait/user/v1'};
+  const ctl=new AbortController();
+  let current=true;
+  const load=()=>participantArt(peer,ctl.signal,()=>current);
+  const responses=[new Response('x',{status:404}),new Response('<svg/>',{headers:{'Content-Type':'image/svg+xml'}}),
+    new Response('x',{headers:{'Content-Type':'image/png','Content-Length':'1500001'}})];
+  t.mock.method(globalThis,'fetch',async ()=>{
+    if(responses.length)return responses.shift();
+    current=false;
+    return new Response('x',{headers:{'Content-Type':'image/jpeg'}});
+  });
+  for(let i=0;i<4;i++)assert.equal(await load(),undefined);
+  assert.equal(current,false);
+});
+
+test('restoration reads only the unchanged saved 2D image and shares one read even without appearance fields',async()=>{
+  const code=read('public/personalize.js');
+  const inFlight=[],renders=[];
+  const auth={user:{id:'owner'},epoch:1};
+  const ctx={window:{ParallelAuth:auth},currentView:'world',state:{profile:{}},save(){},render:v=>renders.push(v),
+    backend:{authenticated:true,user:{id:'owner'},avatar:{currentId:'avatar-a'}},
+    api(...args){assert.deepEqual(args,['/api/avatar/current']);return new Promise(resolve=>inFlight.push(resolve));}};
+  vm.runInNewContext(code.slice(code.indexOf('let restoringArtwork;'),code.indexOf('render(currentView);restoreGeneratedAvatar();')),ctx);
+  for(const mime of ['webp','jpeg','png']){
+    ctx.state.profile={};
+    const saved='data:image/'+mime+';base64,AAAB';
+    const one=ctx.restoreGeneratedAvatar(),two=ctx.restoreGeneratedAvatar();
+    assert.equal(inFlight.length,1);
+    inFlight.pop()({image:saved,avatarId:'avatar-a'});
+    assert.equal(await one,saved);assert.equal(await two,saved);
+    assert.equal(ctx.state.profile.animeAvatar,saved);
+    assert.equal(await ctx.restoreGeneratedAvatar(),saved);
+    assert.equal(inFlight.length,0);
+  }
+  assert.equal(renders.length,3);
+  ctx.state.profile={};
+  const late=ctx.restoreGeneratedAvatar();
+  auth.epoch++;
+  inFlight.pop()({image,avatarId:'avatar-old'});
+  await late;
+  assert.equal(ctx.state.profile.animeAvatar,undefined);
+  auth.user=null;
+  await ctx.restoreGeneratedAvatar();
+  assert.equal(inFlight.length,0);
 });

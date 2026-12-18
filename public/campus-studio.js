@@ -8,12 +8,14 @@
     button('cheer','欢呼','Cheer')+button('dance','跳舞','Dance');
  let stage,abort,lastId,weather='clear';
  function reset(){
+   openPerson=null;
    abort?.abort();stage?.dispose();stage=null;abort=null;lastId=null;
  }
  function buttons(modal=false){
    return '<div class="campus-actions" data-studio-at="'+(modal?'lifeModalScene':'lifeScene')+'">'+
       (modal?gestures():button('wave','招手','Wave')+button('full','全身','Full body'))+
       (modal?button('save','留影','Photo'):button('open','动作与留影','Actions & photo'))+
+      button('gallery','活动预览','Activities')+
       (!modal?button('day','分身日程','My day'):'')+'</div>';
  }
  function intro(){
@@ -74,36 +76,166 @@
    if(first||row.hidden||!stage||!row.text)return;
    stage.speak?.(row.sender===v9Me()?0:1,[...String(row.text)].length);
  }
- async function show(node,peer,solo=false){
-   const valid=v9AvatarSession(),auth=new AbortController();
+ // Cards keep the 2D illustration separate from the orbitable WebGL viewport.
+ // Only an explicit tap on a visible person starts a portrait request.
+ let openPerson;
+ function paired(stageNode,signal,own=false){
+   const pair=document.createElement('div');
+   pair.className='campus-pair'+(own?' campus-pair-self':'');
+   pair.setAttribute('data-locale-fixed','');
+   const pane=document.createElement('button');
+   pane.type='button';pane.className='campus-art';
+   pane.setAttribute('aria-expanded','false');
+   const front=document.createElement('span'),back=document.createElement('span');
+   front.className=back.className='campus-art-label';
+   front.textContent=text('2D 头像','2D portrait');
+   back.textContent=text('精细 3D','Detailed 3D');
+   const notice=document.createElement('span');
+   notice.className='campus-art-note';
+   pane.append(front,notice);
+   stageNode.before(pair);
+   pair.append(pane,stageNode);
+   if(!own)pair.append(back);
+   const image=document.createElement('img');
+   image.alt=text('2D 动漫头像','2D anime portrait');
+   image.draggable=false;
+   function expand(full){
+     pair.classList.toggle('campus-art-large',full);
+     pane.setAttribute('aria-expanded',String(full));
+     const actions=pair.nextElementSibling;
+     if(actions?.classList.contains('campus-actions'))actions.hidden=full;
+     pane.setAttribute('aria-label',full?text('返回对照','Back to comparison'):text('放大 2D 头像','Enlarge 2D portrait'));
+     front.textContent=full?text('返回对照','Back to comparison'):text('2D 头像','2D portrait');
+   }
+   pane.onclick=()=>expand(!pair.classList.contains('campus-art-large'));
+   function missing(message=text('暂无可显示的头像','No portrait available')){
+     image.remove();pane.disabled=true;notice.textContent=message;notice.hidden=false;
+   }
+   image.onerror=()=>missing();
+   image.onload=()=>{
+     if(signal.aborted||!pair.isConnected)return;
+     pane.append(image);pane.disabled=false;notice.hidden=true;expand(false);
+   };
+   signal.addEventListener('abort',()=>{
+     image.onload=image.onerror=null;
+     image.removeAttribute('src');
+     if(own)pair.replaceWith(stageNode);else pair.remove();
+   },{once:true});
+   missing(text('正在读取头像…','Loading portrait…'));
+   return {
+     missing,
+     display(src){
+       if(!signal.aborted&&pair.isConnected)image.src=src;
+     },
+     label(value){back.textContent=value;}
+   };
+ }
+ async function sampleArt(card,person,signal){
+   try{
+     const {samplePortrait}=await import('./portrait3d/sample-art.js');
+     if(!signal.aborted)card.display(samplePortrait(person.appearance,person.wardrobe));
+   }catch{if(!signal.aborted)card.missing();}
+ }
+ async function own(){
+   const wrap=document.getElementById('lifeModalScene')?.closest('.life-scene-wrap');
+   if(!wrap)return;
+   wrap.querySelector('.scene-own-avatar')?.remove();
+   const {signal}=abort=new AbortController(),card=paired(wrap,signal,true);
+   const visitor=look();
+   if(visitor)return sampleArt(card,visitor,signal);
+   let source=window.ParallelV9?.portrait?.();
+   if(!source&&v9Me()&&backend?.authenticated&&typeof restoreGeneratedAvatar==='function'){
+     await restoreGeneratedAvatar();
+     if(signal.aborted||!wrap.isConnected)return;
+     source=window.ParallelV9?.portrait?.();
+     if(source?.isOwner())mountLifeScene('#lifeModalScene');
+   }
+   if(source?.isOwner()&&/^data:image\/(?:webp|png|jpeg);base64,/i.test(source.image))card.display(source.image);
+   else card.missing(text('还没有 2D 头像','No 2D portrait yet'));
+ }
+ function checkPeer(){
+   if(!openPerson)return;
+   const {person,meet}=openPerson;
+   const p=v9community.world.find(p=>p.id===person.id);
+   if(!p||p.image!==person.image){closeModal();return;}
+   meet.hidden=!(p.distance<=90&&!p.atHome&&!p.paused&&!p.dormant);
+ }
+ async function show(node,peer,solo=false,sample=false){
+   const session=v9AvatarSession(),auth=new AbortController();
    abort?.abort();stage?.dispose();stage=null;abort=auth;
    const {signal}=auth;
+   const valid=()=>!signal.aborted&&session()&&node.isConnected&&
+     (sample||!!(v9Me()&&backend?.authenticated&&backend.user?.id===v9Me()));
+   if(!valid())return;
    const env=solo?peer:state.profile;
+   const card=solo?paired(node,signal):null;
+   let illustration,onMatch;
+   if(sample)sampleArt(card,peer,signal);
+   else if(solo){
+     card.label(text('精细 3D · 匹配中','3D · Matching'));
+     onMatch=ok=>{
+       if(valid())card.label(ok?text('精细 3D','Detailed 3D'):text('精细 3D · 通用','3D · Standard'));
+     };
+     illustration=import('./portrait3d/portrait.js')
+       .then(m=>m.participantArt(peer,signal,valid)).catch(()=>null);
+     illustration.then(art=>{
+       if(!valid())return;
+       if(!art){card.missing();onMatch(false);return;}
+       const url=URL.createObjectURL(art.blob);
+       signal.addEventListener('abort',()=>URL.revokeObjectURL(url),{once:true});
+       card.display(url);
+     });
+   }else{
+     const world=v9community.world.find(p=>p.id===peer.id);
+     const friend=v9community.friends?.find(p=>p.id===peer.id);
+     peer={...peer,...(world||friend)};
+     if(!world&&friend){
+       try{
+         const details=await api('/api/community/friends/'+encodeURIComponent(peer.id));
+         if(details.id===peer.id)peer=details;
+       }catch{ /* The server will still check access to any illustration. */ }
+       if(!valid())return;
+     }
+   }
    const h=await ParallelScene.mount(node,{
      kind:'idle',environment:'plaza',place:'white',language:v9lang,
      label:solo?text('分身近景','Avatar portrait'):text('面对面聊天','Face-to-face'),
-     name:env.name,appearance:solo?env.appearance:env.avatarMeta?.appearance,
+     name:solo?'':env.name,appearance:solo?env.appearance:env.avatarMeta?.appearance,
      wardrobe:env.wardrobe,participants:solo?[]:[peer],id:solo?env.id:undefined,
      manual:false,chatting:!solo,duet:!solo,remoteOnly:solo,remote:solo?peer:null,
-     peerSession:valid,signal
+     peerSession:valid,signal,illustration,onMatch
    });
-   if(!valid()||!node.isConnected||signal.aborted){h.dispose();return;}
-   stage=h;
-   h.camera('near');
+   if(!valid()){h.dispose();return;}
+   if(!h.actor)card?.label(text('3D 暂不可用','3D unavailable'));
+   stage=h;h.camera(solo?'face':'near');
  }
- function peer(p){
-   const content=document.querySelector('#modal');
-   if(!content||!p)return;
-   const anchor=content.querySelector('p');
-   if(!anchor)return;
+ function peer(p,sample=false){
+   const anchor=document.querySelector('#modal .modal-content p');
+   if(!anchor||!p)return;
    const node=document.createElement('div');
    node.id='campusPeer';node.className='campus-duet';
    anchor.before(node);
    const controls=document.createElement('div');
    controls.className='campus-actions';controls.dataset.studioAt=node.id;
-   controls.innerHTML=button('near','近景','Close-up')+button('face','脸部','Face')+button('full','全身','Full body');
+   controls.innerHTML=button('face','脸部','Face')+button('near','近景','Close-up')+button('full','全身','Full body');
+   for(const control of controls.children)control.setAttribute('aria-pressed',String(control.dataset.studio==='face'));
    node.after(controls);
-   show(node,p,true).catch(()=>{});
+   if(!sample){
+     const meet=document.createElement('button');
+     meet.type='button';meet.dataset.nine='meet';meet.dataset.id=p.id;
+     meet.textContent=text('走近聊聊','Say hello');controls.append(meet);
+     openPerson={person:p,meet};checkPeer();
+   }
+   show(node,p,true,sample).catch(()=>{});
+ }
+ async function walker(profile,index){
+   openModal(text('校园路人','Campus walker')+' · '+String(index+1).padStart(2,'0'),
+     '<p class="v9-muted" data-locale-fixed>'+text('这是校园里的示例人物，没有关联真实账号。','A sample character with no linked account.')+'</p>');
+   const pending=abort=new AbortController();
+   const {walkerAppearance}=await import('./portrait3d/identity.js');
+   if(pending.signal.aborted)return;
+   const {shirt,pants,shoes,shoeStyle,top,bottom}=profile;
+   peer({appearance:walkerAppearance(index),wardrobe:{color:shirt,bottomColor:pants,shoes,shoeStyle,top,bottom}},true);
  }
  // A visitor's choices live for this visit only, independently of any saved profile.
  const styles=[
@@ -166,6 +298,49 @@
    return {...Life.TYPES[key],id:'local-'+e.day+'-'+e.i,key,place:pt.id,label:name,en:name,title:name,
      source:'local-simulation',position:{lat:pt.lat,lng:pt.lng},startAt:Date.now(),endAt:Date.now()+60000};
  }
+ // A local preview never takes over the avatar or changes the real schedule.
+ const activities=[
+   ['piano','弹钢琴','Piano'],['painting','画画','Painting'],['picnic','野餐','Picnic'],
+   ['cafe','喝咖啡','Coffee'],['guitar','弹吉他','Guitar'],['karaoke','唱歌','Karaoke'],
+   ['dance','跳舞','Dance'],['yoga','瑜伽','Yoga'],['pottery','做陶艺','Pottery'],
+   ['cook','做饭','Cooking'],['bake','烘焙','Baking'],['study','阅读','Reading'],
+   ['coding','写代码','Coding'],['class','上课','Class'],['puzzle','拼图','Jigsaw'],
+   ['boardgame','桌游','Board games'],['movie','看电影','Cinema'],['party','派对','Party'],
+   ['shopping','购物','Shopping'],['shop','逛书店','Bookshop'],['photo','摄影','Photography'],
+   ['jog','跑步','Jogging'],['sport','篮球','Basketball'],['tennis','网球','Tennis'],
+   ['park','逛公园','Park walk'],['residence','走到 EVGR 宿舍','Walk to EVGR'],['neighborhood','逛街','Street walk'],
+   ['journal','写日记','Journal'],['sleep','睡觉','Sleep']
+ ];
+ function gallery(){
+   const title=text('活动预览','Activity preview');
+   const list=activities.map(([key,cn,en])=>'<option value="'+key+'">'+text(cn,en)+'</option>').join('');
+   openModal(title,'<section class="campus-gallery" data-locale-fixed>'+
+     '<div class="campus-gallery-switch">'+button('previous','上一项','Previous')+
+     '<select aria-label="'+text('选择活动','Choose an activity')+'">'+list+'</select>'+
+     button('next','下一项','Next')+'</div>'+
+     '<div class="campus-duet" id="lifeModalScene"></div>'+
+     '<div class="campus-actions" data-studio-at="lifeModalScene">'+button('near','活动近景','Activity')+
+     button('face','脸部','Face')+button('save','留影','Photo')+button('open','回到当前活动','Current activity')+'</div>'+
+     '<p class="v9-muted">'+text('拖动旋转，滚轮缩放。预览不会更改分身日程。','Drag to orbit and scroll to zoom. Previewing keeps your schedule unchanged.')+'</p></section>');
+   const picker=document.querySelector('.campus-gallery select');
+   picker.onchange=()=>previewActivity(picker);
+   previewActivity(picker);
+ }
+ async function previewActivity(picker){
+   const node=document.getElementById('lifeModalScene');
+   if(!picker?.isConnected||!node)return;
+   const [key,cn,en]=activities[picker.selectedIndex];
+   reset();
+   const {signal}=abort=new AbortController();
+   const h=await ParallelScene.mount(node,{
+     signal,label:text(cn,en),language:v9lang,
+     ...(key==='residence'?{kind:'walk',activityKey:'walk',environment:'residence'}:{kind:key,activityKey:key}),
+     appearance:state.profile.avatarMeta?.appearance,wardrobe:backend?.profile?.wardrobe||state.profile.wardrobe,
+     ...look(),manual:false,participants:[]
+   });
+   if(signal.aborted||!node.isConnected){h.dispose();return;}
+   stage=h;h.camera('near');
+ }
  function save(h){
    if(!h.capture)return;
    const a=document.createElement('a');a.download='parallel-'+Date.now()+'.jpg';
@@ -176,6 +351,12 @@
    if(!b)return;
    event.preventDefault();
    const action=b.dataset.studio;
+   if(action==='gallery')return gallery();
+   if(action==='next'||action==='previous'){
+     const picker=b.closest('.campus-gallery').querySelector('select');
+     picker.selectedIndex=(picker.selectedIndex+activities.length+(action==='next'?1:-1))%activities.length;
+     return previewActivity(picker);
+   }
    if(action==='try')return render('avatar');
    if(action==='sample')return sample().catch(()=>reset());
    if(action==='sample-next')return stage?.nextLine?.();
@@ -188,8 +369,7 @@
    if(action==='duet'){
      if(!node.hidden){node.hidden=true;reset();node.replaceChildren();b.textContent=text('面对面聊天','Face-to-face');return;}
      if(!v9chat?.other)return;
-     const other=v9chat.other;
-     const peer={...v9community.world.find(p=>p.id===other.id),...other};
+     const peer=v9chat.other;
      node.hidden=false;b.textContent=text('收起 3D','Hide 3D');
      show(node,peer).catch(()=>{});
      return;
@@ -197,7 +377,12 @@
    const h=ParallelScene.at(node);
    if(!h?.actor)return;
    if(action==='save')return save(h);
-   if(['face','near','full'].includes(action))return h.camera(action);
+   if(['face','near','full'].includes(action)){
+     if(node.id==='campusPeer'){
+       for(const control of b.parentNode.querySelectorAll('[data-studio]'))control.setAttribute('aria-pressed',String(control===b));
+     }
+     return h.camera(action);
+   }
    if(!h.play(action))toast(text('休息时暂时不能做动作。','Gestures are available when awake.'));
  }
  document.addEventListener('click',click);
@@ -217,5 +402,5 @@
    if(location)location.textContent=place(a.place).name;
    mountLifeScene();
  });
- window.ParallelStudio={buttons,chat,message,peer,guest,reset,intro,guestProfile,look,onIdentity,weather:()=>weather};
+ window.ParallelStudio={buttons,chat,message,peer,own,walker,checkPeer,guest,reset,intro,guestProfile,look,onIdentity,weather:()=>weather};
 })();

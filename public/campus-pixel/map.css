@@ -65,3 +65,14 @@
  .pixel-map .pixel-tools{gap:4px;left:8px}
  #campusMap.is-pixel .map-life-close{top:59px;right:10px;height:30px}
 }
+.pixel-map .pixel-return{position:absolute;z-index:4;left:12px;bottom:80px;display:inline-flex;align-items:center;gap:7px;min-height:38px;padding:6px 13px 6px 8px;background:#164f45;color:#ffffe9;border:1px solid #fff8da;border-radius:18px;box-shadow:0 2px 0 #15282f47,0 3px 12px #3c6d3d38;font-family:inherit;font-weight:600;font-size:12px;line-height:1.2;cursor:pointer}
+.pixel-map .pixel-direction{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;font:700 17px/1 system-ui;background:#fffde5;color:#164f45}
+/* Keep the example layer below every real avatar, place pin and label. */
+.pixel-walkers{position:absolute;inset:0;isolation:isolate;pointer-events:none}
+.pixel-map .pixel-walker{position:absolute;left:0;top:0;pointer-events:auto;touch-action:none;width:max(36px,calc(.66 * var(--scale)));height:max(40px,var(--scale));margin-left:min(-18px,calc(-.33 * var(--scale)));margin-top:min(-36px,calc(-1 * var(--scale)));padding:0;background:transparent;border:0;border-radius:10px;cursor:pointer}
+.pixel-example-label{display:none;pointer-events:none;position:absolute;left:50%;bottom:100%;transform:translateX(-50%);padding:4px 7px;border-radius:7px;white-space:nowrap;background:#fffef1f5;color:#405448;font:600 11px/1.3 system-ui;box-shadow:0 2px 2px #25343738}
+.pixel-walker:focus-visible .pixel-example-label,.pixel-walker:active .pixel-example-label{display:block}
+@media(hover:hover){.pixel-walker:hover .pixel-example-label{display:block}}
+@media(pointer:coarse){.pixel-map .pixel-walker{min-width:44px;min-height:44px;margin-left:min(-22px,calc(-.33 * var(--scale)))}}
+.pixel-board.dragging button{cursor:grabbing}
+.pixel-board.dragging .pixel-example-label{display:none}
