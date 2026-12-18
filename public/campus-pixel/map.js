@@ -74,7 +74,7 @@ export function stroll(path,t){
  return {xy:[x+dx*f,y+dy*f],toward:[dx*direction,dy*direction]};
 }
 let scenery;
-function loadCampus(){
+export function loadCampus(){
  return scenery??=fetch(new URL('./campus.json',import.meta.url),{redirect:'error'})
    .then(r=>{if(!r.ok)throw Error('Missing campus tiles');return r.json();})
    .then(data=>({paint:terrain(data),paths:footpaths(data.shapes)}))
@@ -191,7 +191,7 @@ export function mapGesture(){
  };
 }
 
-export async function mount(box,{signal,text,display,places,clock,initial,onCamera,coordinates,switchStreet,fallback}){
+export async function mount(box,{signal,text,display,places,clock,initial,onCamera,coordinates,switchStreet,onZoomOut,onPaint,fallback}){
  const {paint,paths}=await loadCampus();
  if(signal.aborted||!box.isConnected)return;
  const board=tag(box,'div','pixel-board');
@@ -356,12 +356,15 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
    if(signal.aborted||document.hidden||!visibleMap||frame)return;
    clearTimeout(timer);frame=requestAnimationFrame(draw);
  }
+ const minScale=()=>Math.max(.47,w/3680,h/2700);
+ let pendingExit=null;
  function offset(){
-   z=clamp(z,Math.max(.47,w/3680,h/2700),4.2);
+   z=clamp(z,minScale(),4.2);
    center=[clamp(center[0],-1720,1720),clamp(center[1],-1490,1490)];
    const [cx,cy]=oblique(center,display.flat);ox=w/2-cx*z;oy=h/2-cy*z;
  }
  function resize(){
+   pendingExit=null;
    w=board.clientWidth;h=board.clientHeight;
    if(!w||!h)return;
    dpr=Math.min(devicePixelRatio||1,display.eco?1:1.75,(display.eco?1320:2320)/Math.max(w,h));
@@ -379,15 +382,24 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
    const xs=projected.map(a=>a[0]),ys=projected.map(a=>a[1]);
    const l=Math.min(...xs),r=Math.max(...xs),u=Math.min(...ys),b=Math.max(...ys);
    const zoom=Math.min(2,(w-100)/Math.max(1,r-l),(h-160)/Math.max(1,b-u));
-   const min=Math.max(.47,w/3680,h/2700);
-   if(zoom<min){switchStreet(ll(ground([(l+r)/2,(u+b)/2],display.flat)));return;}
+   if(zoom<minScale()){switchStreet(ll(ground([(l+r)/2,(u+b)/2],display.flat)));return;}
    pan(ground([(l+r)/2,(u+b)/2],display.flat),zoom);
  }
- function zoom(factor,x=w/2,y=h/2){
-   const target=location(x,y);
-   z=clamp(z*factor,Math.max(.47,w/3680,h/2700),4.2);
+ function zoomAt(target,x,y,scale,pinch=false){
+   const dx=x-w/2,dy=y-h/2;
+   // Preserve the point under the cursor or pinch midpoint in the north-up
+   // street projection, even when campus buildings are drawn obliquely.
+   if(onZoomOut&&scale>0&&scale<minScale()-1e-8){
+     const street={...ll([target[0]-dx/scale,target[1]-dy/scale]),z:scale};
+     if(!pinch)return onZoomOut(street);
+     pendingExit=street;
+   }else if(pinch)pendingExit=null;
+   const next=clamp(scale,minScale(),4.2);
    const [u,v]=oblique(target,display.flat);
-   pan(ground([u-(x-w/2)/z,v-(y-h/2)/z],display.flat),z);
+   pan(ground([u-dx/next,v-dy/next],display.flat),next);
+ }
+ function zoom(factor,x=w/2,y=h/2){
+   zoomAt(location(x,y),x,y,z*factor);
  }
  function designPins(){
    const cap=clamp(Math.floor(w*h/32500),3,20);
@@ -578,6 +590,7 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
      }
      animate(elapsed,Date.now(),cameraMoved);
    }catch{fallback();return;}
+   if(onPaint){onPaint();onPaint=null;}
    if(playing)timer=setTimeout(()=>{if(!frame&&!signal.aborted)frame=requestAnimationFrame(draw);},display.eco?190:53);
  }
  function sync({self,peers,category:active,selected:pick}){
@@ -631,6 +644,7 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
    if(event.button!==0||down.size>=2)return;
    const point=fromPointer(event);
    tap.begin(point,event.pointerType==='touch',down.size>0);
+   pendingExit=null;
    if(!down.size)pressed=event.target.closest('button');
    setOpen(false);down.set(event.pointerId,point);
    // Capture on the pressed button so a moving walker cannot change under
@@ -645,16 +659,20 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
    board.classList.add('dragging');
    const [x,y,dist]=gesture(),target=location(x,y);
    down.set(event.pointerId,point);
-   const [a,b,size]=gesture(),[u,v]=oblique(target,display.flat);
-   const scale=dist>5?clamp(z*size/dist,Math.max(.47,w/3680,h/2700),4.2):z;
-   pan(ground([u-(a-w/2)/scale,v-(b-h/2)/scale],display.flat),scale);
+   const [a,b,size]=gesture(),pinch=down.size===2;
+   // Keep capture until both fingers lift. Track the unclamped distance so
+   // reversing a pinch before release can bring the camera back onto campus.
+   const scale=pinch?(pendingExit?.z??z)*Math.max(5,size)/Math.max(5,dist):z;
+   zoomAt(target,a,b,scale,pinch);
  });
  const up=e=>{
    if(!down.delete(e.pointerId))return;
-   if(e.type==='pointerup')tap.move(fromPointer(e));else tap.cancel();
+   if(e.type==='pointerup')tap.move(fromPointer(e));
+   else{tap.cancel();pendingExit=null;}
    if(down.size)return;
    pressed=null;
    board.classList.remove('dragging');
+   if(pendingExit){const next=pendingExit;pendingExit=null;onZoomOut(next);}
  };
  // A peer can leave while pressed. Lost capture then targets the document.
  for(const type of ['pointerup','pointercancel','lostpointercapture'])on(window,type,up,{capture:true});

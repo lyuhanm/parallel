@@ -9,7 +9,14 @@ let mapCameraSync=false,deferredInstall=null;
 let streetReady=false,mapViewportObserver=null;
 let mapLoadStage='组件';
 const previousScreenPoint=screenPoint,previousMapRenderer=renderMap,previousPageRenderer=render;
-function releaseVectorMap(){mapViewportObserver?.disconnect();mapViewportObserver=null;mapResizeObserver?.disconnect();mapResizeObserver=null;streetReady=false;mapGeneration++;clearTimeout(mapLoadTimer);clearTimeout(mapViewportCheckTimer);clearInterval(mapReadinessTimer);if(vectorContainer)vectorContainer.dataset.loading='false';vectorMap?.remove();vectorMap=null;vectorContainer=null;}
+// Landmarks belong inside MapLibre's gesture surface so a wheel or a pinch
+// over a pin reaches the same handler as a gesture over the map itself.
+// Return them to the page before the renderer is disposed or reused.
+function restoreMapOverlay(){
+  const overlay=vectorContainer?.querySelector?.('#mapOverlay');
+  if(overlay)vectorContainer.after(overlay);
+}
+function releaseVectorMap(){restoreMapOverlay();mapViewportObserver?.disconnect();mapViewportObserver=null;mapResizeObserver?.disconnect();mapResizeObserver=null;streetReady=false;mapGeneration++;clearTimeout(mapLoadTimer);clearTimeout(mapViewportCheckTimer);clearInterval(mapReadinessTimer);if(vectorContainer)vectorContainer.dataset.loading='false';vectorMap?.remove();vectorMap=null;vectorContainer=null;}
 function mapForeground(tiles){const box=tiles.getBoundingClientRect();return !document.hidden&&box.width>100&&box.height>100&&box.top<innerHeight+100&&box.bottom> -100;}
 function watchMapDeadline(tiles,generation){
   clearTimeout(mapLoadTimer);let waited=0,last=performance.now();
@@ -45,7 +52,10 @@ async function ensureVectorMap(){
   // MapLibre's .maplibregl-map rule uses position:relative. Keep this layer
   // pinned to the viewport even when the library CSS loads after app CSS.
   Object.assign(tiles.style,{position:'absolute',inset:'0',width:'100%',height:'100%'});
-  if(vectorMap){mapCameraSync=true;vectorMap.resize();vectorMap.jumpTo({center:[mapCenter.lng,mapCenter.lat],zoom:mapZoom});mapCameraSync=false;return;}
+  if(vectorMap){
+    const surface=vectorMap.getCanvasContainer?.(),overlay=$('#mapOverlay');
+    if(surface&&overlay&&overlay.parentNode!==surface)surface.append(overlay);
+    mapCameraSync=true;vectorMap.resize();vectorMap.jumpTo({center:[mapCenter.lng,mapCenter.lat],zoom:mapZoom});mapCameraSync=false;return;}
   if(tiles.dataset.loading==='true')return;
   const generation=mapGeneration;
   mapLoadStage='组件';tiles.dataset.loading='true';setMapNotice('正在连接地图组件…');
@@ -56,7 +66,9 @@ async function ensureVectorMap(){
     mapLoadStage='街道数据';setMapNotice('地图组件已连接，正在载入真实道路与建筑…');
     const map=new gl.Map({container:tiles,style,center:[mapCenter.lng,mapCenter.lat],zoom:mapZoom,
       minZoom:0,maxZoom:20,pixelRatio:Math.min(globalThis.devicePixelRatio||1,tiles.clientWidth<600?1.5:2),transformRequest:ParallelMapSources.request,attributionControl:false,dragRotate:false,pitchWithRotate:false,renderWorldCopies:false});
-    vectorMap=map;$('#campusMap').dataset.vectorActive='true';map.touchZoomRotate.disableRotation();
+    vectorMap=map;
+    map.getCanvasContainer?.().append($('#mapOverlay'));
+    $('#campusMap').dataset.vectorActive='true';map.touchZoomRotate.disableRotation();
     map.addControl(new gl.AttributionControl({compact:false}),'bottom-right');
     map.addControl(new gl.ScaleControl({maxWidth:100,unit:'metric'}),'bottom-left');
     const synchronize=()=>{if(vectorMap!==map||mapCameraSync||mapMode!=='street')return;
@@ -114,6 +126,7 @@ render=function(view=currentView){
   // Cloud status and optional detail responses re-render the page frequently.
   // Keep the existing canvas and worker instead of reloading every map tile.
   const kept=view==='world'&&currentView==='world'&&vectorContainer?.isConnected?vectorContainer:null;
+  if(kept)restoreMapOverlay();
   if(view!=='world')releaseVectorMap();
   mapPageRendering=true;try{previousPageRenderer(view);}finally{mapPageRendering=false;}
   const placeholder=$('#mapTiles');if(kept&&placeholder&&kept===vectorContainer)placeholder.replaceWith(kept);

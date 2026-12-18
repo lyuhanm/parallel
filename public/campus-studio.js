@@ -360,7 +360,7 @@
    if(action==='try')return render('avatar');
    if(action==='sample')return sample().catch(()=>reset());
    if(action==='sample-next')return stage?.nextLine?.();
-   if(action==='map'){if(currentView!=='world')render('world');document.querySelector('.expanded-map')?.scrollIntoView({block:'start'});return;}
+   if(action==='map'){if(currentView!=='world')render('world');window.ParallelPixelMap?.focusSelf?.();document.querySelector('.expanded-map')?.scrollIntoView({block:'start'});return;}
    if(action==='day')return window.ParallelDays?.open?.();
    if(action==='note')return window.ParallelDays?.note?.('');
    if(action==='open')return openV9Scene();
