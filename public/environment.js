@@ -500,9 +500,10 @@ root.ParallelEnvironment={build(T,world,h,o){
    for(const x of[-1.44,1.44])for(let n=0;n<14;n++)box(.14,.008,.016,cream,x,.036,-1.56+n*.3);
    rounded(2,.95,.13,wood,0,.50,-1.45);rounded(1.86,.72,.09,fabric,0,.59,-1.37);
    for(const side of[-1,1]){const x=3.8+side*1.33;box(.43,2.61,.12,fabric,x,2.28,-4.58);for(let n=0;n<5;n++)cylinder(.018,.018,2.61,cream,x-.17+n*.08,2.28,-4.49);}
-   box(1.3,.07,.6,wood,3.6,1.02,-3.5);for(const x of[3.05,4.15])box(.06,1,.5,metal,x,.50,-3.5);
-   box(.46,.025,.32,metal,3.55,1.065,-3.43);const screen=box(.46,.29,.018,metal,3.55,1.23,-3.67);screen.rotation.x=-.12;box(.41,.24,.020,glass,3.55,1.23,-3.652);
-   h.solid?.(3.6,-3.5,1.3,.66);h.solid?.(3.6,-2.65,.72,.68);rounded(.60,.07,.56,wood,3.6,.44,-2.65);rounded(.56,.05,.52,fabric,3.6,.495,-2.65);rounded(.58,.62,.08,fabric,3.6,.87,-2.35);for(const x of[3.36,3.84])for(const z of[-2.88,-2.42])box(.05,.43,.05,metal,x,.215,z);
+   const writing=!o.manual&&['study','class','journal'].includes(o.kind);
+   box(1.3,.07,writing?.95:.6,wood,3.6,writing?1.045:1.02,-3.5);for(const x of[3.05,4.15])box(.06,1,.5,metal,x,.50,-3.5);
+   if(!writing){box(.46,.025,.32,metal,3.55,1.065,-3.43);const screen=box(.46,.29,.018,metal,3.55,1.23,-3.67);screen.rotation.x=-.12;box(.41,.24,.020,glass,3.55,1.23,-3.652);}
+   h.solid?.(3.6,-3.5,1.3,.66);h.solid?.(3.6,-2.65,.72,.68);rounded(.60,.07,.56,wood,3.6,.44,-2.65);rounded(.56,.05,.52,fabric,3.6,.486,-2.65);rounded(.58,.62,.08,fabric,3.6,.87,-2.35);for(const x of[3.36,3.84])for(const z of[-2.88,-2.42])box(.05,.43,.05,metal,x,.215,z);
    box(1.1,1.25,.6,wood,2.9,.625,-1.15);for(let level=0;level<3;level++){box(1,.015,.018,cream,2.9,.25+level*.4,-.835);box(.16,.028,.035,metal,2.9,.42+level*.4,-.821);}
    box(1.2,.08,.06,wood,-2.6,2.5,-4.6);for(let i=0;i<3;i++){box(.28,.39,.03,cream,-2.95+i*.36,2.24,-4.60);sphere(.065,bookColors[i],-2.95+i*.36,2.24,-4.574).scale.z=.10;}
    const duvet=material(evening?'#7c8e9c':'#a6b49a');
@@ -513,7 +514,7 @@ root.ParallelEnvironment={build(T,world,h,o){
      ctx.beginPath();ctx.moveTo(i,0);ctx.lineTo(i-n,n);ctx.moveTo(i,0);ctx.lineTo(i+n,n);ctx.stroke();
     }
    });
-   const bed=ParallelSceneLayout.BED;box(bed.width,.5,bed.depth,wood,bed.x,.25,bed.z);rounded(1.78,.20,3.08,cream,bed.x,.61,bed.z);rounded(1.80,.10,2.78,duvet,bed.x,.77,.34);const pillow=bedPillow=sphere(.38,cream,bed.x,.835,bed.pillowZ);pillow.scale.set(1.42,.20,.72);rounded(1.76,.08,.28,fabric,bed.x,.86,1.44);h.solid?.(bed.x,bed.z,bed.width,bed.depth);
+   const bed=ParallelSceneLayout.BED;box(bed.width,.5,bed.depth,wood,bed.x,.25,bed.z);rounded(1.78,.20,3.08,cream,bed.x,.61,bed.z);rounded(1.80,.10,2.87,duvet,bed.x,bed.surface-.10*2/3,.30);const pillow=bedPillow=sphere(.38,cream,bed.x,.835,bed.pillowZ);pillow.scale.set(1.42,.20,.72);rounded(1.76,.08,.18,fabric,bed.x,bed.surface+.05,1.626);h.solid?.(bed.x,bed.z,bed.width,bed.depth);
   }
   if(env==='party'||env==='karaoke'){
    // A small virtual gathering room: no generic crowd models or invented participants.
@@ -1085,13 +1086,14 @@ root.ParallelEnvironment={build(T,world,h,o){
      block('#939893',x+.277,1.13,1.19,.023,.017,.246);
      for(let k=-1;k<=1;k++)block('#999695',x+.277+k*.022,1.13,1.067,.011,.017,.08);
     }
-    for(let j=-3;j<=3;j++)block('#d7a371',j*.065,1.25,.882,.015,.28,.009);
-    for(let i=0;i<6;i++)block(i%2?'#996f48':'#c0905e',0,1.135+i*.043,.7,.49,.039,.35);
-    curve([[-.2,1.35,.7],[-.2,1.54,.7],[0,1.62,.7],[.2,1.54,.7],[.2,1.35,.7]],.021,wood);
-    bud('#d89b50',.04,1.40,.68,.225,.065,.082,-.27);
+    const basketX=o.participants?.length?0:-.91;
+    for(let j=-3;j<=3;j++)block('#d7a371',basketX+j*.065,1.25,.882,.015,.28,.009);
+    for(let i=0;i<6;i++)block(i%2?'#996f48':'#c0905e',basketX,1.135+i*.043,.7,.49,.039,.35);
+    curve([[-.2,1.35],[-.2,1.54],[0,1.62],[.2,1.54],[.2,1.35]].map(([x,y])=>[basketX+x,y,.7]),.021,wood);
+    bud('#d89b50',basketX+.04,1.40,.68,.225,.065,.082,-.27);
     for(const x of[-.125,.08]){
-     bud('#cf493e',x,1.405,.786,.068,.08,.066);
-     bud(shade,x+.028,1.495,.792,.058,.024,.02,.5);
+     bud('#cf493e',basketX+x,1.405,.786,.068,.08,.066);
+     bud(shade,basketX+x+.028,1.495,.792,.058,.024,.02,.5);
     }
     cylinder(.11,.08,.21,cream,.065,1.17,1.54);
     for(let i=0;i<6;i++){

@@ -9,6 +9,8 @@ const sceneScale = 1.55;
 const ease = (x, a = 0, b = 1) => T.MathUtils.smoothstep(x, a, b);
 const clamp = T.MathUtils.clamp;
 const gestures = new Set(['wave', 'nod', 'dance', 'cheer', 'talk']);
+const bothBusy = new Set(['photo','browse','tidy','guitar','paint','cook','bake','pottery']);
+const rightBusy = new Set(['write','puzzle','sing','basketball']);
 
 // Open the mouth along the signed lip seam measured from this exact atlas.
 // Use the bind position to gate the shader to the front facial patch. Ink and
@@ -139,6 +141,7 @@ export function createActor(world, options, x, z, instance) {
   function dimensions() {
     const ratio = wardrobe.proportion === 'petite' ? .88 : wardrobe.proportion === 'tall' ? 1.08 : 1;
     scale = sceneScale * ratio;
+    rig.bodyRatio = ratio;
     model.scene.scale.setScalar(scale);
     b.Head.scale.setScalar(1/ratio);
     faceCentre.position.set(0,.155,.01);
@@ -177,25 +180,40 @@ export function createActor(world, options, x, z, instance) {
   }
 
   // Solve in the unscaled parent frame to retain both segment lengths.
-  function reach(i, target) {
+  const wristOffset = new V(), wristFrame = new Q();
+  function reach(i, target, worldQuaternion, elbowPole) {
     const arm = rig.arms[i], elbow = rig.elbows[i], wrist = rig.wrists[i];
     arm.parent.updateWorldMatrix(true,false);
     local.fromArray(target);
+    // A fixed palm orientation makes the wrist (not the centre of the
+    // palm) the IK endpoint. Its offset scales with the body, not the tool.
+    hand.copy(wrist.position);
+    if (worldQuaternion) {
+      wristFrame.copy(worldQuaternion).normalize();
+      local.sub(wristOffset.copy(grips[i].position).multiplyScalar(scale).applyQuaternion(wristFrame));
+    } else hand.add(grips[i].position);
     arm.parent.worldToLocal(local).sub(arm.position);
     const l1 = elbow.position.length();
-    const l2 = hand.copy(wrist.position).add(grips[i].position).length();
+    const l2 = hand.length();
     const d = clamp(local.length(), Math.abs(l1-l2)+.0001, l1+l2-.0001);
     if (local.lengthSq() < 1e-10) local.set(0,-1,0);
     local.normalize();
-    pole.set(i?1:-1,-.55,-.18);
-    pole.addScaledVector(local,-pole.dot(local)).normalize();
+    if (elbowPole) pole.copy(elbowPole);
+    else pole.set(i?1:-1,-.55,-.18);
+    pole.addScaledVector(local,-pole.dot(local));
+    if (pole.lengthSq()<1e-10) {
+      pole.set(0,Math.abs(local.y)<.9?1:0,Math.abs(local.y)<.9?0:1);
+      pole.addScaledVector(local,-pole.dot(local));
+    }
+    pole.normalize();
     const along = (l1*l1-l2*l2+d*d)/(2*d);
     pivot.copy(local).multiplyScalar(along).addScaledVector(pole,Math.sqrt(Math.max(0,l1*l1-along*along)));
     direction.copy(elbow.position).normalize();
     arm.quaternion.setFromUnitVectors(direction,side.copy(pivot).normalize());
     local.multiplyScalar(d).sub(pivot).normalize().applyQuaternion(inv.copy(arm.quaternion).invert());
     elbow.quaternion.setFromUnitVectors(hand.normalize(),local);
-    wrist.quaternion.identity();
+    if (worldQuaternion) wrist.quaternion.copy(elbow.getWorldQuaternion(inv)).invert().multiply(wristFrame);
+    else wrist.quaternion.identity();
   }
 
   // Pose corrections live on this actor's private geometry. Keep only the
@@ -203,7 +221,7 @@ export function createActor(world, options, x, z, instance) {
   const displaced = new Map();
   function restoreCloth() {
     for (const [p, changes] of displaced) {
-      for (let j=0; j<changes.length; j+=2) p.setZ(changes[j],changes[j+1]);
+      for (let j=0; j<changes.length; j+=2) p.array[changes[j]]=changes[j+1];
       p.needsUpdate = true;
     }
     displaced.clear();
@@ -213,7 +231,8 @@ export function createActor(world, options, x, z, instance) {
     group.updateMatrixWorld(true);
     const point = new V(), matrix = new T.Matrix4(), inverse = group.matrixWorld.clone().invert();
     model.scene.traverseVisible(part=>{
-      if (!part.isSkinnedMesh || (!bed && part !== model.mesh)) return;
+      const seatedCloth=!bed && /^wear-(trousers|shorts|skirt)$/.test(part.name);
+      if (!part.isSkinnedMesh || (!bed && part !== model.mesh && !seatedCloth)) return;
       const {position:p,skinIndex,skinWeight} = part.geometry.attributes;
       const seen = new Uint8Array(p.count), changes = [];
       const {bones,boneInverses} = part.skeleton;
@@ -221,11 +240,36 @@ export function createActor(world, options, x, z, instance) {
       // rotations when pressing clothing and the back of the hair onto a bed.
       const up = bed && bones.map((bone,i)=>
         matrix.multiplyMatrices(bone.matrixWorld,boneInverses[i]).elements[9]);
+      // A shorter leg slopes down towards the front edge of the cushion.
+      // Only compress the fabric in contact with it. Transform the vertical
+      // correction back into bind space using the blended bone orientations.
+      const vertical = seatedCloth && bones.map((bone,i)=>{
+        const m=matrix.multiplyMatrices(bone.matrixWorld,boneInverses[i]).elements;
+        return new V(m[1],m[5],m[9]);
+      });
+      const gradient = new V();
       for (const index of part.geometry.index.array) {
         if (seen[index]) continue;
         seen[index] = 1;
-        if (p.getZ(index)>-.018) continue;
+        if (!seatedCloth && p.getZ(index)>-.018) continue;
         part.getVertexPosition(index,point).applyMatrix4(part.matrixWorld);
+        if (seatedCloth) {
+          const lift=rig.seatTop-point.y;
+          if (lift<=0 || lift>.064) continue;
+          point.applyMatrix4(inverse);
+          const contact=1-ease(Math.abs(point.z),.26,.313);
+          if (!contact) continue;
+          gradient.set(0,0,0);
+          for (let j=0;j<4;j++)
+            gradient.addScaledVector(vertical[skinIndex.getComponent(index,j)],skinWeight.getComponent(index,j));
+          gradient.multiplyScalar(lift*contact/Math.max(.25,gradient.lengthSq()));
+          for (let j=0;j<3;j++){
+            const offset=3*index+j;
+            changes.push(offset,p.array[offset]);
+            p.array[offset]+=gradient.getComponent(j);
+          }
+          continue;
+        }
         let dz;
         if (bed) {
           const d = ((point.x-group.position.x)/.54)**2 + ((point.z-bed.pillowZ)/.274)**2;
@@ -242,7 +286,7 @@ export function createActor(world, options, x, z, instance) {
           dz = Math.min(0,-.424 - point.z) * blend / Math.min(scale,sceneScale);
         }
         if (Math.abs(dz) < .00001) continue;
-        changes.push(index,p.getZ(index));
+        changes.push(3*index+2,p.getZ(index));
         p.setZ(index,p.getZ(index)+dz);
       }
       if (changes.length) { p.needsUpdate=true; displaced.set(p,changes); }
@@ -306,6 +350,7 @@ export function createActor(world, options, x, z, instance) {
   }
 
   function dress(w) {
+    restoreCloth();
     wardrobe = w || {};
     model.clothes.dress(wardrobe);
     dimensions();
@@ -346,11 +391,13 @@ export function createActor(world, options, x, z, instance) {
 
   function play(name) {
     if (!gestures.has(name) || closed || rig.lying) return false;
-    active = name;
+    const occupied=bothBusy.has(rig.activityMotion);
+    active = occupied && ['wave','cheer'].includes(name) ? 'nod' : name;
     start = null;
     return true;
   }
 
+  const lifted=new V(),rest=new V(),waveWrist=new Q(),waveTarget=[];
   function gesture(time) {
     if (closed || rig.lying) return;
     // Props add their own head accents and knee bends after the base pose.
@@ -375,22 +422,39 @@ export function createActor(world, options, x, z, instance) {
       const lift = active === 'cheer' ? 2.40 : 1.65;
       group.getWorldQuaternion(orientation);
       const forward = Math.sin(Math.PI*w);
-      swing(b.RightUpperArm,b.RightLowerArm,lift,.38+.74*forward,w);
-      swing(b.RightLowerArm,b.RightHand,elbow,.32+1.23*forward+.045*rock,w);
       const tilt = elbow - Math.PI + .32*beat*Math.cos(phase-.49)+.068;
       hand.set(Math.sin(tilt),Math.cos(tilt),.065+.093*rock).normalize();
       normal.set(.14+.085*rock,.044,1);
       side.crossVectors(hand,normal).normalize();
       normal.crossVectors(side,hand);
       aim.setFromRotationMatrix(frame.makeBasis(side,hand,normal)).multiply(handFrame);
-      aim.premultiply(b.RightLowerArm.getWorldQuaternion(inv).invert().multiply(orientation));
-      b.RightHand.quaternion.identity().slerp(aim,w);
+      if(rig.seated || rightBusy.has(rig.activityMotion) || rig.tools?.length || rig.closeGroup){
+        // Lift out of the working pose before rotating the palm. Interpolating
+        // joint angles directly can sweep fingers through keys, cups and books.
+        if(!w)return;
+        const i=rightBusy.has(rig.activityMotion)?1:0,sign=i?1:-1;
+        if(i)aim.set(aim.x,-aim.y,-aim.z,aim.w);
+        const ratio=rig.bodyRatio;
+        rig.hands[i].getWorldPosition(rest);
+        lifted.set(sign*(.407+.042*rock),2.072,.194).multiplyScalar(ratio);
+        lifted.applyQuaternion(orientation).add(group.position);
+        rest.lerp(lifted,w);
+        rest.y+=.114*forward;
+        waveWrist.copy(rig.wrists[i].getWorldQuaternion(inv)).slerp(aim.premultiply(orientation),ease(w,.18,1));
+        reach(i,rest.toArray(waveTarget),waveWrist);
+        return;
+      }
+      waveWrist.copy(aim);
+      swing(b.RightUpperArm,b.RightLowerArm,lift,.38+.74*forward,w);
+      swing(b.RightLowerArm,b.RightHand,elbow,.32+1.23*forward+.045*rock,w);
+      aim.copy(waveWrist).premultiply(b.RightLowerArm.getWorldQuaternion(inv).invert().multiply(orientation));
+      b.RightHand.quaternion.slerp(aim,w);
       if (active === 'cheer') {
         b.LeftUpperArm.rotation.set(-.32*w,0,1.90*w);
         b.LeftLowerArm.rotation.set(-.35*w,0,.46*w);
       }
     }
-    if (active === 'dance') {
+    if (active === 'dance' && !rig.seated && !rig.tools?.length && !rig.closeGroup && !rightBusy.has(rig.activityMotion)) {
       for (let i=0;i<2;i++) {
         rig.arms[i].rotation.set(-.21*w,0,(i?1:-1)*w*(.79+.37*Math.sin(6.6*t+i)));
         rig.elbows[i].rotation.set(-.85*w,0,(i?1:-1)*.48*w);

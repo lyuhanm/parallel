@@ -74,6 +74,7 @@ export function groundLevel(env,motion){
   if(env==='court')return motion==='racket'?.062:.042;
   if(['karaoke','party'].includes(env))return .018;
   if(['dance-studio','yoga-studio'].includes(env))return .043;
+  if(env==='garden'&&motion==='jog')return .032;
   if(['residence','street','quad','garden','lagunita','sculpture','plaza'].includes(env))return .026;
   return .004;
 }

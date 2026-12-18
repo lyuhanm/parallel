@@ -10,7 +10,7 @@ import {createActor} from './actor.js';
 import {castName} from './identity.js';
 export {castName};
 export {sky,veneer,groundLevel,illuminate} from './lighting.js';
-export {desktop} from './desktop.js';
+export {desktop,tableReach} from './desktop.js';
 const cast=new Map();
 export function stock(options,index=0){
   const key=castName(options,index);

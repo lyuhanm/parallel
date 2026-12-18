@@ -22,24 +22,18 @@
  }
  function ceramics(item,x,z,phase){
   const rig=item.actor.userData,base=new T.Group();
-  base.position.set(x,0,z+.716);world.add(base);
+  base.position.set(x,.30,z+.688);world.add(base);
   const glaze=material('#47847b'),lip=material('#e3b475'),wet=material('#ad573f'),steel=material('#adbdba');
   steel.metalness=.58;steel.roughness=.33;wet.roughness=.32;glaze.roughness=.21;
+  item.actor.rotation.y=0;
   chair(x,z);rig.sit();
-  // Open the seated knees around the wheel housing while preserving both
-  // leg lengths, the original seat height and foot contact after rig swaps.
-  const vertical=new T.Vector3(0,1,0);
-  let seatedLeg;
-  function makeSpace(){
-   if(seatedLeg===rig.legs[0])return;
-   seatedLeg=rig.legs[0];
-   for(let j=0;j<2;j++)rig.legs[j].quaternion.premultiply(
-    new T.Quaternion().setFromAxisAngle(vertical,(j?1:-1)*.642));
-  }
-  solid(x,z+.77,.73,.75);
-  cylinder(.242,.269,.063,dark,0,.043,.104,base);
-  cylinder(.15,.20,.658,glaze,0,.398,.104,base);
-  cylinder(.159,.16,.052,lip,0,.58,.104,base);
+  // A cantilevered wheel leaves space for both knees and a seated skirt.
+  // Its supporting column sits beyond the toes even on the tallest rig.
+  solid(x,z+.795,.73,.96);
+  cylinder(.216,.226,.063,dark,0,-.268,.352,base);
+  cylinder(.131,.17,.858,glaze,0,.178,.352,base);
+  cylinder(.145,.147,.052,lip,0,.455,.352,base);
+  rounded(.294,.047,.442,glaze,0,.619,.192,base);
   turned(base,[[0,.638],[.293,.638],[.312,.648],[.363,.742],[.355,.769],[.333,.761],[.273,.683],[0,.683]],cream,0,0,0);
   ring(base,.345,.011,glaze,0,.756,0);
   const disk=new T.Group();disk.position.y=.774;base.add(disk);
@@ -59,15 +53,19 @@
    specks.push([Math.sin(a)*r,.005,Math.cos(a)*r,.003+j%5*.003,.003,.005,'#c68869']);
   }
   dots(disk,specks);
+  // Keep the fingers tangent to the clay while the palms follow the
+  // narrowing profile. The upper hand reaches the neck slightly earlier.
+  const palms=[1,-1].map(s=>new T.Quaternion().setFromEuler(new T.Euler(-Math.PI/2,.06*s,.85*s,'ZXY')));
   function form(t){
-   makeSpace();
    const rise=.5+.5*Math.sin(t*1.64+phase);
    rig.torso.rotation.x=.206+.026*rise;
    rig.head.parent.rotation.x=.224+.043*rise;
    disk.rotation.y=t*2.2;
-   const radius=.183-.045*rise*rise;
-   rig.reach(0,[x-radius,.895+rise*.13,z+.684]);
-   rig.reach(1,[x+radius,.915+rise*.13,z+.688]);
+   const scale=rig.shoulder/(1.131*1.55);
+   const radius=.197+.031*(scale-1)-.021*rise*rise;
+   const belly=.010*(1-T.MathUtils.smoothstep(rise,0,.22));
+   rig.reach(0,[x-radius-belly,1.199+rise*.13,z+.615],palms[0]);
+   rig.reach(1,[x+radius-.006*rise,1.219+rise*.13,z+.615],palms[1]);
   }
   form(0);updates.push(form);
  }
@@ -156,6 +154,8 @@
     }
    }else local(new T.SphereGeometry(.044,16,12),oak,p,0,-.254,0).scale.set(.83,1.2,.36);
   });
+  actor.rotation.y=0;
+  const support=new T.Quaternion().setFromEuler(new T.Euler(-1.33,0,-.90,'ZXY'));
   const down=new T.Vector3(0,-1,0),delta=new T.Vector3();
   function stir(t){
    const angle=t*(bake?3.93:2.36)+phase;
@@ -164,7 +164,10 @@
    const a=.076*Math.cos(angle),b=.075*Math.sin(angle);
    ingredients.rotation.y=-angle*.54;
    rig.reach(0,[actor.position.x-.053+a,1.493+.012*Math.sin(angle*2),actor.position.z+.535+b]);
-   rig.reach(1,[actor.position.x+(bake?.227:.293),bake?1.268:1.245,actor.position.z+(bake?.541:.526)]);
+   // Brace the bowl from outside, or rest the fingers on top of the handle.
+   // Compensate for hand width when a taller or shorter model is fitted.
+   const scale=rig.shoulder/(1.131*1.55);
+   rig.reach(1,bake?[x+.275+.054*(scale-1),1.255,z+.517]:[x+.292,1.304+.058*(scale-1),z+.494],support);
    delta.set(a,1.204,b);table.localToWorld(delta);
    spoon.parent.worldToLocal(delta);spoon.scale.y=delta.length()/.293;
    spoon.quaternion.setFromUnitVectors(down,delta.normalize());
@@ -232,7 +235,9 @@
   rounded(w+.084,.061,.189,wood,0,1.155,.015,stand);
   rounded(.174,.052,.168,oak,0,2.252,.029,stand);
   cylinder(.022,.022,.043,brass,0,2.251,-.07,stand).rotation.x=Math.PI/2;
-  const palette=tool(item,'palette',p=>{
+  const palette=tool(item,'palette',grip=>{
+   // The thumb supports the underside with the back edge beyond the cuff.
+   const p=new T.Group();p.position.set(0,.078,.072);grip.add(p);
    const disk=local(new T.CylinderGeometry(.174,.17,.024,36),wood,p,0,.025,.07);disk.scale.x=1.25;
    const thumb=local(new T.CylinderGeometry(.031,.031,.004,18),dark,p,-.058,.039,.007);
    thumb.scale.x=1.3;
@@ -248,6 +253,7 @@
    local(new T.ConeGeometry(.015,.056,12),material('#ffc17a'),p,0,.263,0);
   },1);
   const inv=new T.Quaternion(),tilt=new T.Quaternion().setFromEuler(new T.Euler(.31,0,.1));
+  const support=new T.Quaternion().setFromEuler(new T.Euler(-1.63,.44,.3,'YZX'));
   const tip=new T.Vector3(),axis=new T.Vector3(0,1,0),delta=new T.Vector3();
   function stroke(t){
    const beat=t*2.55+phase;
@@ -257,7 +263,7 @@
    tip.set(.066*Math.sin(beat)+.06,1.66+.035*Math.cos(beat*1.4),-.005);
    stand.localToWorld(tip);
    rig.reach(1,[tip.x-.179,tip.y-.054,tip.z-.219]);
-   rig.reach(0,[x-.135,rig.shoulder-.36+.014*Math.sin(beat),z+.421]);
+   rig.reach(0,[x-.135,rig.shoulder-.36+.014*Math.sin(beat),z+.421],support);
    palette.parent.getWorldQuaternion(inv);
    palette.quaternion.copy(inv.invert()).multiply(tilt);
    // Transform the physical contact point into the hand frame, including
@@ -269,12 +275,12 @@
   stroke(0);updates.push(stroke);
  }
  function acoustic(item,x,z,phase){
-  const rig=item.actor.userData;
-  chair(x,z);rig.sit();
+  const actor=item.actor,rig=actor.userData;
+  actor.rotation.y=0;
+  chair(x,z);rig.sit(.53);
   const instrument=new T.Group();
-  instrument.position.set(x-.073,1.001,z+.275);instrument.rotation.z=-1.216;
-  const compact=actors.length>3?.77:actors.length>1?.9:1;
-  instrument.scale.setScalar(compact);instrument.userData.activityProp='guitar';world.add(instrument);
+  instrument.rotation.z=-1.216;
+  instrument.userData.activityProp='guitar';world.add(instrument);
   const rose=material('#703820'),spruce=material('#d99449'),gold=material('#f9d697'),black=material('#321f1a');
   const shape=new T.Shape();shape.moveTo(0,-.33);
   shape.bezierCurveTo(.247,-.33,.264,-.171,.177,-.046);
@@ -303,22 +309,33 @@
    accent(.026,.021,.027,i%2?.061:-.061,.786+Math.floor(i/2)*.046,.048);
   }
   instrument.add(trim);
-  const pt=new T.Vector3(),axis=new T.Vector3(),swing=new T.Quaternion();
+  const pt=new T.Vector3();
+  const pick=new T.Quaternion().setFromEuler(new T.Euler(-.151,1.210,.899));
+  const fret=new T.Quaternion().setFromEuler(new T.Euler(-1.816,-.892,.534));
+  const over=new T.Vector3(-.42,1,1),under=new T.Vector3(.58,-1,.8);
+  let fitted;
   function play(t){
    const beat=t*5.5+phase;
-   rig.torso.rotation.z=-.043+.022*Math.cos(beat*.36);
+   const scale=rig.bodyRatio;
+   if(scale!==fitted){
+    // In playing position the lower bout extends .291 below the origin.
+    // Re-seat it on the lap when a wardrobe change alters body proportions.
+    const compact=.76*scale;
+    instrument.position.set(x-.02*scale,rig.seatTop+.001+.31*scale+.291*compact,z+.27*scale);
+    instrument.scale.setScalar(compact);instrument.updateMatrix();
+    fitted=scale;
+   }
+   rig.torso.rotation.y=.19;
+   rig.torso.rotation.z=-.024+.022*Math.cos(beat*.36);
    rig.head.parent.rotation.x=.113+.055*Math.cos(beat*.6);
-   pt.set(.049*Math.sin(beat)-.044,.008,.148+.013*Math.cos(beat)).applyMatrix4(instrument.matrix);
-   rig.reach(0,pt.toArray());
-   // Rotate the elbow around the shoulder-to-palm axis so the picking
-   // forearm passes over the soundboard without shifting the strum point.
-   const arm=rig.arms[0];
-   arm.parent.worldToLocal(axis.copy(pt)).sub(arm.position).normalize();
-   arm.quaternion.premultiply(swing.setFromAxisAngle(axis,-1.63));
-   pt.set(0,.51+.062*Math.sin(beat*.47),.076).applyMatrix4(instrument.matrix);
-   rig.reach(1,pt.toArray());
+   // Targets lie on the strings. Offset each palm by its thumb or
+   // fingertip, so the picking arm passes above, the fret arm below.
+   pt.set(.056*Math.sin(beat),.008,.083).applyMatrix4(instrument.matrix);
+   rig.reach(0,[pt.x-.070*scale,pt.y+.007*scale,pt.z+.102*scale],pick,over);
+   pt.set(0,.51+.062*Math.sin(beat*.47),.083).applyMatrix4(instrument.matrix);
+   rig.reach(1,[pt.x+.034*scale,pt.y-.088*scale,pt.z-.022*scale],fret,under);
   }
-  instrument.updateMatrix();play(0);updates.push(play);
+  play(0);updates.push(play);
  }
  function microphone(item,phase){
   const actor=item.actor,rig=actor.userData;
@@ -331,15 +348,21 @@
    local(new T.CylinderGeometry(.057,.057,.008,20),dark,p,0,.145,0);
    local(new T.CylinderGeometry(.026,.024,.016,16),gold,p,0,-.135,0);
   });
-  const inv=new T.Quaternion(),angle=new T.Quaternion().setFromEuler(new T.Euler(-.76,0,-.53));
+  // Seat the handle against the thumb and fingertips rather than through
+  // the centre of the hand. Keep its orientation fixed in wrist space.
+  mic.position.set(.055,-.100,-.025);
+  mic.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),new T.Vector3(.787,-.025,.617).normalize());
+  const hold=new T.Quaternion().setFromEuler(new T.Euler(-1.758,-.190,.668));
+  const target=new T.Vector3(),palm=new T.Quaternion(),point=[];
   function sing(t){
    const beat=t*3+phase;
    rig.torso.rotation.z=.031*Math.sin(beat);
    rig.head.parent.rotation.z=.041*Math.sin(beat+.64);
    rig.head.parent.rotation.x=-.033*Math.cos(beat*.5);
-   rig.reach(0,[actor.position.x-.135,rig.headY-.284+.017*Math.sin(beat*.5),actor.position.z+.405]);
-   mic.parent.getWorldQuaternion(inv);
-   mic.quaternion.copy(inv.invert()).multiply(angle);
+   const scale=rig.bodyRatio;
+   target.set(-.028-.18*scale,rig.headY-.096-.095*scale+.017*Math.sin(beat*.5),.299+.041*scale);
+   actor.localToWorld(target);
+   rig.reach(0,target.toArray(point),actor.getWorldQuaternion(palm).multiply(hold));
    rig.arms[1].rotation.z=.09+.07*Math.sin(beat);
    rig.elbows[1].rotation.x=-.45-.19*Math.cos(beat);
   }
@@ -386,7 +409,8 @@
    const part=mesh(new T.ExtrudeGeometry(edge,{depth,bevelEnabled:false}),mat,0,y,0,root);
    part.rotation.x=Math.PI/2;part.scale.x=half;
   }
-  shell(lacquer,1.037,.218,0);
+  // Keep the underside above bent knees and the front fold of a long skirt.
+  shell(lacquer,1.037,.128,0);
   shell(material('#653620'),1.048,.018,.018);
   inlay(1.135,.054,lacquer,.114);inlay(1.140,.024,brass);
   for(let j=0;j<66;j++){
@@ -490,7 +514,7 @@
   for(let j=0;j<52;j++){
    const a=(j-25.5)*pitch;
    white.push(matrix.makeScale(pitch*.935,.038,.298).setPosition(a,1.048,.49).clone());
-   if(j<51&&![1,4].includes(j%7))detail(ebony,pitch*.58,.046,.169,a+pitch/2,1.084,.552);
+   if(j<51&&![1,4].includes(j%7))detail(ebony,pitch*.58,.046,.132,a+pitch/2,1.084,.571);
   }
   for(const [mat,parts]of batch)blocks(mat,parts);
   const keys=blocks(material('#fff6e8'),white);
@@ -499,9 +523,10 @@
   updates.push(()=>{for(const k of previous)keys.setMatrixAt(k,white[k]);previous.length=0;});
   return function pianist(actor,part){
    const rig=actor.userData,a=actor.position.x-x;
-   actor.rotation.y=0;rig.sit();
-   const bench=new T.Group();bench.position.set(a,0,0);root.add(bench);
-   solid(x+a,z,.80,.44);
+   // Rounded edges add .0155 to the cushion's nominal top.
+   actor.rotation.y=0;rig.sit(.526);
+   const bench=new T.Group();bench.position.set(a,0,-.092);root.add(bench);
+   solid(x+a,z-.092,.80,.44);
    rounded(.746,.075,.385,lacquer,0,.387,0,bench);
    rounded(.79,.093,.416,material('#783845'),0,.463,0,bench);
    for(const dx of [-.31,.31])for(const dz of [-.133,.133]){
@@ -509,15 +534,20 @@
     cylinder(.029,.028,.048,brass,dx,.035,dz,bench);
    }
    const melody=[0,2,4,3,2,0,-1,0,2,4,5,4,2,1,0,-2],bass=[0,2,-1,1,-2,0,-3,-1];
+   // Mirrored three-quarter palms, fingertips down. A fixed wrist angle
+   // keeps the thumbs level as the forearms cross the edge of the keybed.
+   const palms=[1,-1].map(s=>new T.Quaternion().setFromEuler(new T.Euler(-1.51,s*.801,s*.621)));
+   const poles=[-1,1].map(s=>new T.Vector3(s,-.065,-.18));
    function note(hand,t,phrase){
     const i=Math.floor(t),p=t-i;
-    const center=Math.round(25.5+(a+(hand?1:-1)*.196)/pitch);
+    const center=Math.round(25.5+(a+(hand?1:-1)*.259)/pitch);
     const k=center+phrase[i%phrase.length],next=center+phrase[(i+1)%phrase.length];
-    const shift=T.MathUtils.smoothstep(p,.60,1),press=T.MathUtils.smoothstep(p,0,.12)*(1-T.MathUtils.smoothstep(p,.51,.75));
+    const shift=T.MathUtils.smoothstep(p,.70,1),press=T.MathUtils.smoothstep(p,0,.12)*(1-T.MathUtils.smoothstep(p,.61,.79));
     const dx=(k+(next-k)*shift-25.5)*pitch;
-    matrix.makeRotationX(-.09*press).scale(keyScale).setPosition((k-25.5)*pitch,1.048-.014*press,.49);
+    matrix.makeRotationX(-.035*press).scale(keyScale).setPosition((k-25.5)*pitch,1.048-.005*press,.49);
     keys.setMatrixAt(k,matrix);keys.instanceMatrix.needsUpdate=true;previous.push(k);
-    rig.reach(hand,[x+dx,1.114-.016*press+.020*Math.sin(shift*Math.PI),z+.407+.019*Math.cos(t*1.6)]);
+    const scale=rig.bodyRatio;
+    rig.reach(hand,[x+dx+(hand?1:-1)*.006*scale,1.072+.071*scale-.005*press+.020*Math.sin(shift*Math.PI),z+.501-.118*scale],palms[hand],poles[hand]);
    }
    function play(t){
     const beat=Math.max(0,t)*3.25+part*.19;
@@ -533,11 +563,11 @@
  }
  // Centre each keyboard between two players. A spare soloist has their own.
  if(motion==='piano'){
-  const spacing=1.18,count=actors.length,offset=count>1&&count%2?.5:0;
+  const spacing=1.29,count=actors.length,offset=count>1&&count%2?.5:0;
   for(let i=0;i<actors.length;i+=2){
    const pair=actors.slice(i,i+2),extra=pair.length===1?offset/2:-offset/2;
    const centre=(i+(pair.length-count)*.5)*spacing+extra;
-   const z=actors[i].actor.position.z,seat=grand(centre,z,pair.length===1?2.06:2.32);
+   const z=actors[i].actor.position.z,seat=grand(centre,z,pair.length===1?2.06:2.52);
    pair.forEach(({actor},j)=>{
     actor.position.set(centre+(j-(pair.length-1)/2)*spacing,0,z);seat(actor,j);
    });
@@ -548,13 +578,49 @@
   for(const x of[-2.7,2.7])cylinder(.027,.027,1.10,dark,x,.55,-1.5);box(5.45,.035,.025,cream,0,1.12,-1.5);
   const canvas=document.createElement('canvas');canvas.width=canvas.height=128;const c=canvas.getContext('2d');c.clearRect(0,0,128,128);c.strokeStyle='rgba(239,242,227,.65)';c.lineWidth=1;for(let n=0;n<=128;n+=16){c.beginPath();c.moveTo(n,0);c.lineTo(n,128);c.moveTo(0,n);c.lineTo(128,n);c.stroke();}const tex=new T.CanvasTexture(canvas);tex.wrapS=tex.wrapT=T.RepeatWrapping;tex.repeat.set(6,1);mesh(new T.PlaneGeometry(5.4,.80),new T.MeshStandardMaterial({map:tex,transparent:true,side:T.DoubleSide,depthWrite:false,roughness:1}),0,.7,-1.5);
  }
+ // Each grip is a palm centre and a wrist orientation in prop space. Keep
+ // the object on its carrying hand and solve both hands in the same frame.
+ // Read the current scale each time: wardrobe changes can resize the body.
+ function carry(item,prop,...grips){
+  const actor=item.actor,rig=actor.userData;
+  const origin=new T.Vector3(),aim=new T.Vector3(),delta=new T.Vector3();
+  const frame=new T.Quaternion(),wrist=new T.Quaternion(),angle=new T.Euler(),target=[];
+  const pole=grips.length===1?new T.Vector3(grips[0][0] ? .62 : -.62,-.9,-.2):undefined;
+  const holds=grips.map(([i,x,y,z,pitch=-Math.PI/2,yaw=i ? .49 : -.49,roll=0])=>({
+   i,offset:new T.Vector3(x,y,z),palm:new T.Quaternion().setFromEuler(angle.set(pitch,yaw,roll))
+  }));
+  prop.quaternion.copy(holds[0].palm).invert();
+  prop.position.copy(holds[0].offset).negate().applyQuaternion(prop.quaternion);
+  return (x,y,z,pitch=0,yaw=0,roll=0)=>{
+   const scale=rig.bodyRatio;
+   actor.getWorldQuaternion(frame);
+   actor.getWorldPosition(origin).add(delta.set(x,y,z).multiplyScalar(scale).applyQuaternion(frame));
+   frame.multiply(wrist.setFromEuler(angle.set(pitch,yaw,roll)));
+   for(const {i,offset,palm} of holds){
+    aim.copy(offset).multiplyScalar(scale).applyQuaternion(frame).add(origin);
+    rig.reach(i,aim.toArray(target),wrist.copy(frame).multiply(palm),pole);
+   }
+  };
+ }
  for(const [i,item]of actors.entries()){
   const actor=item.actor,rig=actor.userData,x=actor.position.x,z=actor.position.z,phase=i*.7;
   rig.activityMotion=motion;
   if(['cook','bake'].includes(motion)){
    kitchen(item,x,z,phase);
   }else if(motion==='photo'){
-   tool(item,'camera',p=>{local(new T.BoxGeometry(.22,.14,.09),dark,p,.05,-.02,.07);const lens=local(new T.CylinderGeometry(.05,.05,.065,24),dark,p,.05,-.02,.14);lens.rotation.x=Math.PI/2;const glass=local(new T.CircleGeometry(.037,24),material('#76999a'),p,.05,-.02,.175);local(new T.BoxGeometry(.07,.025,.04),cream,p,-.03,.065,.07);});
+   const camera=tool(item,'camera',p=>{
+    local(new T.BoxGeometry(.22,.14,.09),dark,p);
+    local(new T.CylinderGeometry(.05,.05,.065,24),dark,p,0,0,.077).rotation.x=Math.PI/2;
+    local(new T.CircleGeometry(.037,24),material('#76999a'),p,0,0,.110);
+    local(new T.BoxGeometry(.058,.025,.04),cream,p,0,.081,-.018);
+    local(new T.BoxGeometry(.138,.09,.004),material('#637978'),p,0,0,-.046);
+   });
+   const frame=carry(item,camera,[0,-.155,.039,-.01],[1,.155,.039,-.01]);
+   updates.push(t=>{
+    const lift=T.MathUtils.smoothstep(Math.sin(t*1.18+phase),-.65,.64);
+    frame(.022*Math.sin(t*.83+phase),1.60+.477*lift,.455-.040*lift,.22*(1-lift));
+    rig.head.parent.rotation.x+=.20*(1-lift);
+   });
   }else if(motion==='paint'){
    paint(item,x,z,phase);
   }else if(motion==='pottery'){
@@ -564,32 +630,88 @@
   }else if(motion==='sing'){
    microphone(item,phase);
   }else if(motion==='browse'){
-   tool(item,'book',p=>{local(new T.BoxGeometry(.17,.24,.035),green,p,.02,-.09,.04);local(new T.BoxGeometry(.15,.21,.038),cream,p,.02,-.09,.04);});
+   const cover=tool(item,'book',p=>{
+    local(new T.BoxGeometry(.32,.24,.04),green,p);
+    for(const side of [-1,1])local(new T.BoxGeometry(.148,.222,.009),cream,p,side*.078,0,-.023);
+    local(new T.BoxGeometry(.021,.24,.006),wood,p,0,0,.021);
+   });
+   const read=carry(item,cover,[0,-.197,.065,-.02,-2.21],[1,.197,.065,-.02,-2.21]);
+   updates.push(t=>{
+    const scan=Math.sin(t*1.37+phase);
+    read(.014*scan,1.556+.018*Math.sin(t*.85+phase),.443,.64+.026*scan);
+    rig.head.parent.rotation.x+=.255;
+    rig.head.parent.rotation.y+=.065*scan;
+   });
   }else if(motion==='shop'){
-   tool(item,'shopping-bag',p=>{local(new T.BoxGeometry(.23,.27,.12),clay,p,0,-.29,0);const handle=local(new T.TorusGeometry(.065,.008,8,24),wood,p,0,-.11,0);handle.scale.y=1.2;});
+   const bag=tool(item,'shopping-bag',p=>{
+    local(new T.BoxGeometry(.23,.27,.12),clay,p,0,-.265,0);
+    local(new T.TorusGeometry(.065,.008,8,24),wood,p,0,-.078,0).scale.y=1.2;
+   },1);
+   const hold=carry(item,bag,[1,0,.025,.053,-.27,.49-Math.PI/2]);
+   updates.push(t=>hold(.397,1.218+.008*Math.sin(t*1.7+phase),.260+.021*Math.cos(t*1.7+phase),0,Math.PI/2));
   }else if(motion==='racket'){
-   tool(item,'racket',p=>{local(new T.CylinderGeometry(.012,.012,.24,12),dark,p,0,-.09,.02);const rim=local(new T.TorusGeometry(.12,.012,10,32),wood,p,0,-.33,.02);rim.scale.y=1.25;for(let j=-3;j<=3;j++){const chord=Math.sqrt(Math.max(0,.12*.12-(j*.027)**2));local(new T.BoxGeometry(chord*2,.002,.003),cream,p,0,-.33+j*.027,.02);}});
+   const racket=tool(item,'racket',p=>{
+    local(new T.CylinderGeometry(.016,.014,.24,12),dark,p,0,.08,0);
+    local(new T.TorusGeometry(.12,.012,10,32),wood,p,0,.339,0).scale.y=1.25;
+    for(let j=-3;j<=3;j++){
+     const chord=Math.sqrt(.12*.12-(j*.027)**2);
+     local(new T.BoxGeometry(chord*2,.002,.003),cream,p,0,.339+j*.027*1.25,0);
+    }
+   },1);
+   const swing=carry(item,racket,[1,.066,0,-.03]);
+   updates.push(t=>{
+    const s=Math.sin(2.8*t+phase),c=Math.cos(2.8*t+phase);
+    swing(.255+.08*s,1.445+.104*c,.496+.069*c,.20+.16*s,.31*c,-.215*s);
+   });
   }else if(motion==='stretch'||motion==='dance'){
    rounded(.92,.025,1.90,material(i%2?'#b7a6b2':'#a0b7ab'),x,.025,z);
-  }else if(motion==='write'&&set.environment==='room'){
-   book(3.55,1.11,-3.36,true);
-  }else if(['write','type','read','puzzle'].includes(motion)&&!rig.seated){
+  }else if(['write','type','read','puzzle'].includes(motion)&&!rig.seated&&set.environment!=='room'){
    desk(x,z+.9,actors.length>1?1.1:1.7);chair(x,z);rig.sit();book(x-.18,1.12,z+.68,true);
   }else if(motion==='tidy'){
-   tool(item,'folded-linen',p=>{local(new T.BoxGeometry(.32,.09,.24),cream,p,.06,-.04,.04);});
+   const linen=tool(item,'folded-linen',p=>{
+    // The bevel adds .0225 to both dimensions, yielding a .32 × .09 fold.
+    rounded(.2975,.0675,.21,cream,0,0,0,p);
+    rounded(.31,.011,.01,green,0,-.015,.103,p);
+   });
+   const fold=carry(item,linen,[0,-.206,0,-.06],[1,.206,0,-.06]);
+   updates.push(t=>{
+    const s=Math.sin(t*1.45+phase);
+    fold(.058*s,1.425+.051*Math.cos(t*1.45+phase),.51+.025*s);
+    rig.head.parent.rotation.x+=.18;
+   });
   }else if(motion==='party'){
-   tool(item,'party-cup',p=>{local(new T.CylinderGeometry(.052,.041,.11,20),cream,p,0,-.035,.03);});
+   const cup=tool(item,'party-cup',p=>local(new T.CylinderGeometry(.052,.041,.11,20),cream,p),1);
+   const toast=carry(item,cup,[1,.103,0,-.03]);
+   updates.push(t=>{
+    const s=Math.sin(t*1.54+phase);
+    toast(.228+.046*s,1.527+.141*s,.446+.037*s);
+   });
   }
   updates.push(t=>{if(o.manual||rig.lying)return;const s=Math.sin(t*.85+phase);
    if(['type','write','puzzle','board'].includes(motion)){rig.arms.forEach((b,j)=>b.rotation.x=-.78+(j?.04:.08)*s);rig.elbows.forEach((b,j)=>b.rotation.x=-.85+Math.sin(t*.9+j+phase)*.055);}
-   if(motion==='photo'){rig.arms.forEach(b=>b.rotation.x=-1.27+s*.012);rig.elbows.forEach(b=>b.rotation.x=-1.38);rig.head.parent.rotation.x+=.025;}
-   if(motion==='stretch'){rig.arms.forEach((b,j)=>b.rotation.z=(j?1:-1)*(1.85+s*.10));rig.elbows.forEach(b=>b.rotation.x=-.07);rig.torso.rotation.z=s*.045;}
-   if(motion==='dance'){rig.arms.forEach((b,j)=>{b.rotation.z=(j?1:-1)*(.5+Math.sin(t*1.5+j)*.18);b.rotation.x=-.2;});rig.knees.forEach((b,j)=>b.rotation.x=.05+Math.max(0,Math.sin(t*2+j))*.08);rig.torso.rotation.y=s*.07;}
-   if(motion==='racket'){rig.arms[0].rotation.x=-.6+s*.18;rig.elbows[0].rotation.x=-.55;}
-   if(motion==='tidy'){rig.arms.forEach(b=>b.rotation.x=-.5);rig.elbows.forEach(b=>b.rotation.x=-1.15+s*.03);}
-   if(motion==='photo'){rig.reach(0,[actor.position.x-.08,1.94,actor.position.z+.32]);rig.reach(1,[actor.position.x+.12,1.90,actor.position.z+.32]);}
-   if(motion==='photo')for(const tool of rig.tools||[]){const parent=tool.parent.getWorldQuaternion(new T.Quaternion());tool.quaternion.copy(parent.invert());}
-   if(motion==='jog'){rig.arms.forEach((b,j)=>b.rotation.x=Math.sin(t*5+j*Math.PI)*.18);rig.elbows.forEach(b=>b.rotation.x=-1.3);rig.knees.forEach((b,j)=>b.rotation.x=Math.max(0,Math.sin(t*5+j*Math.PI))*.45);}
+   if(motion==='stretch'){
+    // In a group, reach up and slightly forward instead of across the next mat.
+    const group=actors.length>1;
+    rig.arms.forEach((arm,j)=>{
+     const side=j?1:-1;
+     arm.rotation.set(group?.5:0,0,side*(group?2.31+s*.026:1.85+s*.10));
+     rig.elbows[j].rotation.set(group?-.16:-.07,0,group?side*.46:0);
+    });
+    rig.torso.rotation.z=s*(group?.013:.045);
+   }
+   if(motion==='dance'){
+    rig.arms.forEach((arm,j)=>{
+     const side=j?1:-1,beat=Math.sin(t*3+phase+j*Math.PI);
+     if(actors.length>1){
+      arm.rotation.set(-.52+.45*beat,0,side*.03*beat);
+      rig.elbows[j].rotation.set(-.78+.36*beat,0,-.08*side);
+     }else arm.rotation.set(-.2,0,side*(.5+Math.sin(t*1.5+j)*.18));
+    });
+    rig.torso.rotation.y=s*.07;
+    rig.torso.rotation.z=.035*Math.sin(t*3+phase);
+   }
+   // Keep the gait phase and planted feet computed by the character rig.
+   if(motion==='jog')rig.elbows.forEach((b,j)=>b.rotation.set(-1.30+.24*rig.arms[j].rotation.x,0,j?.05:-.05));
   });
  }
  return {motion,update(t){for(const fn of updates)fn(t);}};
