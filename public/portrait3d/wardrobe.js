@@ -58,6 +58,7 @@ export function wardrobeFor(mesh, kit, skin) {
     const part = kit.pieces[name];
     const geometry = new T.BufferGeometry();
     const base = decode(part.base), slots = decode(part.slots);
+    if (name === 'skirt') geometry.userData.skirtStart = slots.indexOf(5);
     geometry.setAttribute('position', new T.BufferAttribute(decode(part.position, Float32Array), 3));
     geometry.setAttribute('normal', new T.BufferAttribute(decode(part.normal, Float32Array), 3));
     geometry.setAttribute('skinIndex', new T.BufferAttribute(decode(part.skinIndex), 4));

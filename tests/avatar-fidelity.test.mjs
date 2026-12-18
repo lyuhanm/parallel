@@ -2,8 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as T from '../public/vendor/three-r180.js';
-for(const f of ['face-surface','hair-surface','expression','avatar-model','character'])await import('../public/'+f+'.js');
-const bytes=readFileSync(new URL('../public/assets/models/parallel-avatar-v2.glb',import.meta.url));
+for(const f of ['face-surface','hair-surface','expression','avatar-model','character'])await import((['expression','scene-layout'].includes(f)?'../public/':'./reference-rig/')+f+'.js');
+const bytes=readFileSync(new URL('./reference-rig/parallel-avatar-v2.glb',import.meta.url));
 await ParallelAvatarModel.prepare(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
 const gradient={addColorStop(){}},ctx=new Proxy({createRadialGradient:()=>gradient,createLinearGradient:()=>gradient},{get:(o,k)=>o[k]||(()=>{})});
 function withCanvas(fn){const before=globalThis.document;globalThis.document={createElement:()=>({getContext:()=>ctx})};try{return fn();}finally{globalThis.document=before;}}

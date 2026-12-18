@@ -1,17 +1,37 @@
 /* A real WebGL cutaway scene; interiors and character motion are simulated. */
 (function(root){
   'use strict';
-  let library;
+  let library,portraits;
+  const live=new Map();
+  const heading=(x,z)=>Math.hypot(x,z)>.00001?Math.atan2(x,z):null;
+  function reset(){
+    for(const [node,handle] of live){
+      handle.dispose();
+      node.replaceChildren();
+    }
+    portraits?.clear();
+  }
   const load=()=>library||(library=import('./vendor/three-r180.js').catch(e=>{library=null;throw e;}));
   async function mount(container,options){
-    let active=true,cleanup=()=>{};
+    live.get(container)?.dispose();
+    let active=true,cleanup=()=>{},lifetime,cast;
+    const current=()=>active&&container.isConnected&&live.get(container)===handle;
+    const source=options.preview||options.remoteOnly?null:root.ParallelV9?.portrait?.();
     const onAbort=()=>handle.dispose();
-    const handle={dispose(){if(!active)return;active=false;options.signal?.removeEventListener('abort',onAbort);cleanup();},move(x,z){if(!options.manual||!handle.actor||!Number.isFinite(x)||!Number.isFinite(z))return;const actor=handle.actor,before={x:actor.position.x,z:actor.position.z};actor.userData.stand();const next=ParallelSceneLayout.move(before,{x,z},handle.obstacles,ParallelSceneLayout.BODY_RADIUS,handle.bounds),dx=next.x-before.x,dz=next.z-before.z;actor.position.x=next.x;actor.position.z=next.z;const yaw=ParallelCharacter.heading(dx,dz);if(yaw!==null){actor.rotation.y=yaw;options.onMove?.(dx,dz);handle.movingUntil=performance.now()+250;}handle.follow?.();},camera(mode){if(handle.cameraSet)handle.cameraSet(mode);}};
+    const handle={dispose(){if(!active)return;active=false;lifetime?.abort();cast?.dispose();if(live.get(container)===handle)live.delete(container);options.signal?.removeEventListener('abort',onAbort);cleanup();},move(x,z){if(!options.manual||!handle.actor||!Number.isFinite(x)||!Number.isFinite(z))return;const actor=handle.actor,before={x:actor.position.x,z:actor.position.z};actor.userData.stand();const next=ParallelSceneLayout.move(before,{x,z},handle.obstacles,ParallelSceneLayout.BODY_RADIUS,handle.bounds),dx=next.x-before.x,dz=next.z-before.z;actor.position.x=next.x;actor.position.z=next.z;const yaw=heading(dx,dz);if(yaw!==null){actor.rotation.y=yaw;options.onMove?.(dx,dz);handle.movingUntil=performance.now()+250;}handle.follow?.();},camera(mode){if(handle.cameraSet)handle.cameraSet(mode);}};
     if(options.signal?.aborted){handle.dispose();return handle;}
+    live.set(container,handle);
+    if(container.dataset){delete container.dataset.portrait;delete container.dataset.model;}
     options.signal?.addEventListener('abort',onAbort,{once:true});
     container.innerHTML='<div class="scene-loading">'+(options.language==='en'?'Building your 3D scene…':'正在搭建 3D 生活近景…')+'</div>';
     try{
-      const T=await load();if(!active||!container.isConnected)return handle;await ParallelAvatarModel.prepare();if(!active||!container.isConnected)return handle;
+      const T=await load();
+      if(!current()){handle.dispose();return handle;}
+      lifetime=new AbortController();
+      portraits=await import('./portrait3d/scene-kit.js');
+      if(!current()){handle.dispose();return handle;}
+      cast=await portraits.prepare(options,lifetime.signal);
+      if(!current()){handle.dispose();return handle;}
       const renderer=new T.WebGLRenderer({antialias:true,alpha:false});renderer.setPixelRatio(Math.min(devicePixelRatio,container.clientWidth<600?1.5:2));renderer.domElement.style.width='100%';renderer.domElement.style.height='100%';renderer.domElement.style.display='block';renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.0;renderer.setClearColor(options.kind==='sleep'?0x232d39:0xecece0);
       const scene=new T.Scene(),camera=new T.PerspectiveCamera(42,1,.1,100);
       // Local studio reflection panels give eyes/hair real highlights without downloading an HDR file.
@@ -33,7 +53,7 @@
       function cup(x,z,color=cream){cylinder(.085,.065,.18,color,x,1.17,z);cylinder(.073,.073,.008,material('#695343'),x,1.266,z);const handle=mesh(new T.TorusGeometry(.047,.011,10,32),color,x+.09,1.18,z);handle.rotation.y=Math.PI/2;cylinder(.115,.115,.013,cream,x,1.074,z);}
       function book(x,y,z,open=false){const cover=material('#758c71');box(open?.6:.2,.06,.38,cover,x,y,z);box(open?.55:.16,.028,.34,cream,x,y+.04,z);if(open)box(.015,.04,.33,wood,x,y+.06,z);}
       function plant(x,z){cylinder(.2,.15,.32,wood,x,.16,z);cylinder(.035,.035,1,wood,x,.6,z);for(let i=0;i<5;i++){const leaf=sphere(.25,material('#839b70'),x+Math.sin(i*1.7)*.23,.9+i*.15,z+Math.cos(i*1.7)*.16);leaf.scale.set(.75,1.2,.65);}}
-      function character(x=0,z=0,person=null){return ParallelCharacter.build(T,world,person?{appearance:person.appearance,wardrobe:person.wardrobe}:options,x,z);}
+      const character=(x,z)=>cast.add(world,x,z);
       const activity=ParallelActivityScene.resolve({key:options.activityKey||options.kind,label:options.label});options={...options,...activity,kind:activity.kind,environment:options.environment||activity.environment,motion:options.motion||activity.motion};const kind=options.kind,set=ParallelEnvironment.build(T,world,{box,sphere,cylinder,mesh,material,roundedBox:softBox,solid},options),indoor=set.indoor;options.indoor=indoor;if(!options.preview){scene.fog=new T.Fog(indoor?'#ede3d0':'#e2e9dc',indoor?15:12,indoor?45:42);if(!indoor){const sky=document.createElement('canvas');sky.width=8;sky.height=256;const c=sky.getContext('2d'),g=c.createLinearGradient(0,0,0,256);g.addColorStop(0,'#bfd2dc');g.addColorStop(.60,'#e5e9da');g.addColorStop(1,'#f2e8d0');c.fillStyle=g;c.fillRect(0,0,8,256);const map=new T.CanvasTexture(sky);map.colorSpace=T.SRGBColorSpace;scene.background=map;}}const reclined=!options.manual&&!options.preview&&['sleep','nap','rest'].includes(kind)&&set.environment==='room';
       const peers=options.preview?[]:(options.participants||[]),actors=[];
       const count=peers.length+1,layout=i=>({x:(i-(count-1)/2)*(count>3?.96:1.18),z:1.2-(count>3?.10*(i-(count-1)/2)**2:0)});
@@ -61,7 +81,7 @@
        }else if(kind==='sport'&&set.environment==='court'&&options.motion==='basketball'){
         box(7,.025,6,material('#b98d73'),0,.02,0);for(const x of[-3,3])box(.04,.015,5.6,cream,x,.042,0);box(6,.015,.04,cream,0,.042,0);cylinder(.05,.05,2.8,dark,2.8,1.4,-2);box(1.4,.9,.07,cream,2.8,2.7,-2);const hoop=mesh(new T.TorusGeometry(.25,.025,8,32),material('#b97a43'),2.8,2.45,-1.5);hoop.rotation.x=Math.PI/2;animated=sphere(.2,material('#bd8052'),.4,.6,1.5);
        }
-       if(options.chatting&&friend&&!actors.some(a=>a.actor.userData.seated)&&!['boardgame','picnic'].includes(set.environment)){actors.forEach((item,i)=>{item.actor.rotation.y=(count-1-i*2)*.10;});}
+       if(options.chatting&&friend&&!actors.some(a=>a.actor.userData.seated)&&!['boardgame','picnic'].includes(set.environment)){actors.forEach((item,i)=>{item.actor.rotation.y=(count-1-i*2)*(options.duet ? .46 : .10);});}
       }
       const activityProps=options.preview||options.manual?null:ParallelActivityProps.build(T,world,{box,sphere,cylinder,mesh,material,roundedBox:softBox,solid,chair,desk,book},actors,options,set);
       const bounds=indoor?ParallelSceneLayout.ROOM.bounds:{minX:-30,maxX:30,minZ:-30,maxZ:30};
@@ -72,13 +92,33 @@
       actors.forEach(item=>{const label=document.createElement('span');label.className='v12-person-name';label.textContent=item.name;label.hidden=!item.name;names.append(label);item.label=label;});
       const contactCanvas=document.createElement('canvas');contactCanvas.width=128;contactCanvas.height=128;const cc=contactCanvas.getContext('2d'),cg=cc.createRadialGradient(64,64,5,64,64,63);cg.addColorStop(0,'rgba(55,45,35,.22)');cg.addColorStop(1,'rgba(55,45,35,0)');cc.fillStyle=cg;cc.fillRect(0,0,128,128);const contactMap=new T.CanvasTexture(contactCanvas);const contactMaterial=new T.MeshBasicMaterial({map:contactMap,transparent:true,depthWrite:false});actors.forEach(item=>{const contact=mesh(new T.PlaneGeometry(1.12,.85),contactMaterial,item.actor.position.x,.004,item.actor.position.z);contact.rotation.x=-Math.PI/2;item.contact=contact;});
       const vector=new T.Vector3();
-      handle.actor=actor;container.dataset.model='skinned-v2';handle.capture=()=>{renderer.render(scene,camera);const c=document.createElement('canvas'),scale=Math.min(1,640/Math.max(renderer.domElement.width,renderer.domElement.height));c.width=Math.round(renderer.domElement.width*scale);c.height=Math.round(renderer.domElement.height*scale);c.getContext('2d').drawImage(renderer.domElement,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.82);};
+      handle.actor=actor;
+      container.dataset.model='strands';
+      handle.play=(name,index=0)=>actors[index]?.actor.userData.play(name);
+      handle.dress=wardrobe=>actor.userData.dress(wardrobe);
+      handle.speak=(index,length=15)=>{
+        if(!actors[index])return;
+        handle.speaker=index;
+        handle.until=performance.now()+Math.min(5800,Math.max(1050,length*90));
+      };
+      handle.capture=()=>{renderer.render(scene,camera);const c=document.createElement('canvas'),scale=Math.min(1,640/Math.max(renderer.domElement.width,renderer.domElement.height));c.width=Math.round(renderer.domElement.width*scale);c.height=Math.round(renderer.domElement.height*scale);c.getContext('2d').drawImage(renderer.domElement,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.82);};
       const ambient=new T.HemisphereLight(kind==='sleep'?0xb9c6ed:0xfffaf1,0x8b8c7c,.70);scene.add(ambient);
       const sun=new T.DirectionalLight(kind==='sleep'?0x9eadcb:0xffeee1,1.85);sun.position.set(-3,6,5);sun.castShadow=true;sun.shadow.mapSize.set(container.clientWidth<600?1024:2048,container.clientWidth<600?1024:2048);sun.shadow.camera.left=-8;sun.shadow.camera.right=8;sun.shadow.camera.top=8;sun.shadow.camera.bottom=-8;sun.shadow.bias=-.0003;sun.shadow.normalBias=.018;scene.add(sun);const fill=new T.DirectionalLight(0xf2f4ff,.68);fill.position.set(3,3,5);scene.add(fill);const rim=new T.DirectionalLight(0xffe3bb,1.05);rim.position.set(1,4,-4);scene.add(rim);
       const groupBounds=()=>{const xs=actors.map(x=>x.actor.position.x);return {x:(Math.min(...xs)+Math.max(...xs))/2,width:Math.max(...xs)-Math.min(...xs)+1.25};};
       let radius=10,angle=.55,elevation=.64,target=new T.Vector3(0,1,.8),pointer=null,frame,elapsed=0,last=performance.now();
       function cameraUpdate(){camera.position.set(target.x+radius*Math.sin(angle)*Math.cos(elevation),target.y+radius*Math.sin(elevation),target.z+radius*Math.cos(angle)*Math.cos(elevation));camera.lookAt(target);}
-      handle.cameraSet=mode=>{handle.viewMode=mode;container.dataset.cameraMode=mode;names.hidden=mode==='face';if(reclined&&['near','face'].includes(mode)){radius=mode==='face'?1.8:3.8;elevation=mode==='face'?1.0:.78;angle=.85;actor.userData.head.getWorldPosition(target);if(mode==='near')target.z=.25;target.y=Math.max(.90,target.y);cameraUpdate();return;}const h=actor.userData.height,hy=actor.userData.headY+actor.userData.baseY,hip=actor.userData.hip;const outfit={face:[Math.max(1.37,.44/(Math.tan(camera.fov*Math.PI/360)*camera.aspect)),.025,hy-.03],full:[Math.max(h*1.52,.58/(Math.tan(camera.fov*Math.PI/360)*camera.aspect)),.04,h/2],upper:[2.55,.025,hy-.26],lower:[2.6,.06,hip*.60],shoes:[1.25,.10,.22]},c=outfit[mode];if(c){radius=c[0];elevation=c[1];angle=mode==='face'?actor.rotation.y+.08:.08;target.set(actor.position.x,c[2],actor.position.z);}else{const group=actors.length>1;radius=mode==='near'?(group?Math.max(4.6,groupBounds().width*.56/(Math.tan(camera.fov*Math.PI/360)*camera.aspect)):3.8):11;elevation=mode==='near'?(['boardgame','picnic'].includes(set.environment)?.32:actors.length>3?.15:.09):.50;angle=set.environment==='cinema'?.72:set.environment==='room'&&actor.userData.seated?2.02:group?.06:.25;target.set(group?groupBounds().x:actor.position.x,mode==='near'?hy-.45:1,mode==='near'?actor.position.z:.8);}cameraUpdate();};handle.follow=()=>{target.x=handle.viewMode==='face'?actor.position.x:actors.length>1?groupBounds().x:actor.position.x;target.z=actor.position.z;if(handle.viewMode==='near'&&!reclined)target.y=actor.userData.headY+actor.userData.baseY-.42;if(handle.viewMode==='face'&&!reclined){target.y=actor.userData.headY+actor.userData.baseY-.03;angle=actor.rotation.y+.08;}cameraUpdate();};cameraUpdate();
+      handle.cameraSet=mode=>{handle.viewMode=mode;container.dataset.cameraMode=mode;names.hidden=mode==='face';if(options.duet&&mode==='near'){
+        radius=Math.max(2.66,groupBounds().width*.49/(Math.tan(camera.fov*Math.PI/360)*camera.aspect));
+        angle=.015;elevation=.05;
+        target.set(groupBounds().x,actor.userData.headY+actor.userData.baseY-.3,actor.position.z);
+        cameraUpdate();return;
+      }
+      if(reclined&&['near','face'].includes(mode)){radius=mode==='face'?1.8:3.8;elevation=mode==='face'?1.0:.78;angle=.85;actor.userData.head.getWorldPosition(target);if(mode==='near')target.z=.25;target.y=Math.max(.90,target.y);cameraUpdate();return;}const h=actor.userData.height,hy=actor.userData.headY+actor.userData.baseY,hip=actor.userData.hip;
+      if(mode==='face'){
+        const face=actor.userData.head.getWorldPosition(target);
+        radius=Math.max(1.16,.36/(Math.tan(camera.fov*Math.PI/360)*camera.aspect));
+        elevation=.018;angle=actor.rotation.y+.025;face.y-=.052;cameraUpdate();return;
+      }const outfit={full:[Math.max(h*1.52,.58/(Math.tan(camera.fov*Math.PI/360)*camera.aspect)),.04,h/2],upper:[2.55,.025,hy-.26],lower:[2.6,.06,hip*.60],shoes:[1.25,.10,.22]},c=outfit[mode];if(c){radius=c[0];elevation=c[1];angle=mode==='face'?actor.rotation.y+.08:.08;target.set(actor.position.x,c[2],actor.position.z);}else{const group=actors.length>1;radius=mode==='near'?(group?Math.max(4.6,groupBounds().width*.56/(Math.tan(camera.fov*Math.PI/360)*camera.aspect)):3.8):11;elevation=mode==='near'?(['boardgame','picnic'].includes(set.environment)?.32:actors.length>3?.15:.09):.50;angle=set.environment==='cinema'?.72:set.environment==='room'&&actor.userData.seated?2.02:group?.06:.25;target.set(group?groupBounds().x:actor.position.x,mode==='near'?hy-.45:1,mode==='near'?actor.position.z:.8);}cameraUpdate();};handle.follow=()=>{target.x=handle.viewMode==='face'?actor.position.x:actors.length>1?groupBounds().x:actor.position.x;target.z=actor.position.z;if(handle.viewMode==='near'&&!reclined)target.y=actor.userData.headY+actor.userData.baseY-.42;if(handle.viewMode==='face'&&!reclined){target.y=actor.userData.headY+actor.userData.baseY-.03;angle=actor.rotation.y+.08;}cameraUpdate();};cameraUpdate();
       container.replaceChildren(renderer.domElement,names);container.dataset.participants=actors.map(x=>x.name).filter(Boolean).join(', ');container.dataset.environment=set.environment;container.dataset.activity=options.activityKey||options.kind;container.dataset.motion=options.motion||'idle';container.dataset.pose=reclined?'lying':actor.userData.seated?'sitting':'standing';container.dataset.collision='swept-floor';container.dataset.actorX=actor.position.x.toFixed(3);container.dataset.actorZ=actor.position.z.toFixed(3);renderer.domElement.setAttribute('aria-label',options.language==='en'?'Interactive 3D avatar scene: '+options.label:'分身 '+options.label+' 的可旋转 3D 模拟场景');renderer.domElement.tabIndex=0;
       const onDown=e=>{renderer.domElement.focus();pointer={x:e.clientX,y:e.clientY,id:e.pointerId};renderer.domElement.setPointerCapture(e.pointerId);};
       const onMove=e=>{if(!pointer||pointer.id!==e.pointerId)return;angle-=(e.clientX-pointer.x)*.007;elevation=Math.max(.12,Math.min(1.2,elevation+(e.clientY-pointer.y)*.006));pointer.x=e.clientX;pointer.y=e.clientY;cameraUpdate();};
@@ -92,18 +132,22 @@
       function draw(now){if(!active||!container.isConnected){handle.dispose();return;}const dt=Math.min(.05,(now-last)/1000);last=now;if(!document.hidden&&inView){elapsed+=dt;if(options.manual&&keys.size){const dx=(keys.has('ArrowRight')||keys.has('d')?1:0)-(keys.has('ArrowLeft')||keys.has('a')?1:0),dz=(keys.has('ArrowDown')||keys.has('s')?1:0)-(keys.has('ArrowUp')||keys.has('w')?1:0);if(dx||dz)handle.move(dx/Math.hypot(dx,dz)*dt*1.6,dz/Math.hypot(dx,dz)*dt*1.6);}const walk=!options.manual&&(['walk','travel'].includes(kind)||options.motion==='jog')||Number(handle.movingUntil)>now;
         if(!reduce){
           set.animate?.(elapsed);
-          if(walk&&!options.manual){const phase=elapsed*.22,desired={x:actors[0].baseX+.8*(1-Math.cos(phase)),z:actors[0].baseZ+.8*Math.sin(phase)},next=ParallelSceneLayout.move({x:actor.position.x,z:actor.position.z},{x:desired.x-actor.position.x,z:desired.z-actor.position.z},obstacles,ParallelSceneLayout.BODY_RADIUS,bounds),dx=next.x-actor.position.x,dz=next.z-actor.position.z;actor.position.x=next.x;actor.position.z=next.z;const yaw=ParallelCharacter.heading(dx,dz);if(yaw!==null)actor.rotation.y=yaw;handle.follow();for(const item of actors.slice(1)){const desired={x:actor.position.x+item.baseX-actors[0].baseX,z:actor.position.z+item.baseZ-actors[0].baseZ},next=ParallelSceneLayout.move({x:item.actor.position.x,z:item.actor.position.z},{x:desired.x-item.actor.position.x,z:desired.z-item.actor.position.z},obstacles,ParallelSceneLayout.BODY_RADIUS,bounds);item.actor.position.x=next.x;item.actor.position.z=next.z;item.actor.rotation.y=actor.rotation.y;}}
-          actors.forEach((item,i)=>item.actor.userData.animate(elapsed+i*.47,walk,kind));activityProps?.update(elapsed);
+          if(walk&&!options.manual){const phase=elapsed*.22,desired={x:actors[0].baseX+.8*(1-Math.cos(phase)),z:actors[0].baseZ+.8*Math.sin(phase)},next=ParallelSceneLayout.move({x:actor.position.x,z:actor.position.z},{x:desired.x-actor.position.x,z:desired.z-actor.position.z},obstacles,ParallelSceneLayout.BODY_RADIUS,bounds),dx=next.x-actor.position.x,dz=next.z-actor.position.z;actor.position.x=next.x;actor.position.z=next.z;const yaw=heading(dx,dz);if(yaw!==null)actor.rotation.y=yaw;handle.follow();for(const item of actors.slice(1)){const desired={x:actor.position.x+item.baseX-actors[0].baseX,z:actor.position.z+item.baseZ-actors[0].baseZ},next=ParallelSceneLayout.move({x:item.actor.position.x,z:item.actor.position.z},{x:desired.x-item.actor.position.x,z:desired.z-item.actor.position.z},obstacles,ParallelSceneLayout.BODY_RADIUS,bounds);item.actor.position.x=next.x;item.actor.position.z=next.z;item.actor.rotation.y=actor.rotation.y;}}
+          actors.forEach((item,i)=>item.actor.userData.animate(elapsed+i*.47,walk,kind,!!activityProps));activityProps?.update(elapsed);
           if(kind==='sport'&&animated){animated.position.y=.26+Math.abs(Math.sin(elapsed*2.8))*.8;actor.userData.arms[0].rotation.x=-.55+Math.sin(elapsed*2.8)*.3;actor.userData.elbows[0].rotation.x=-.7;}
+          if(activityProps)actors.forEach(({actor},i)=>actor.userData.gesture?.(elapsed+i*.47));
         }
-        for(let i=0;i<actors.length;i++){const item=actors[i];item.contact.position.x=item.actor.position.x;item.contact.position.z=item.actor.position.z;item.actor.userData.talking=options.chatting&&(Math.floor(elapsed/4)%actors.length===i);item.actor.userData.gaze=options.chatting?Math.sin(i*1.7+Math.floor(elapsed/6))*.10:0;item.actor.userData.head.getWorldPosition(vector);vector.y+=.40;vector.project(camera);item.label.style.left=(vector.x*.5+.5)*container.clientWidth+'px';item.label.style.top=(-vector.y*.5+.5)*container.clientHeight+'px';item.label.style.visibility=vector.z<1?'visible':'hidden';}renderer.render(scene,camera);container.dataset.actorX=actor.position.x.toFixed(3);container.dataset.actorZ=actor.position.z.toFixed(3);container.dataset.rendered='true';container.dataset.drawCalls=String(renderer.info.render.calls);
+        for(let i=0;i<actors.length;i++){const item=actors[i];item.contact.position.x=item.actor.position.x;item.contact.position.z=item.actor.position.z;item.actor.userData.talking=options.duet?handle.speaker===i&&now<handle.until:options.chatting&&(Math.floor(elapsed/4)%actors.length===i);item.actor.userData.gaze=options.duet?(i?-1:1)*(.14+.05*Math.sin(elapsed*.92)):options.chatting?Math.sin(i*1.7+Math.floor(elapsed/6))*.10:0;item.actor.userData.head.getWorldPosition(vector);vector.y+=.40;vector.project(camera);item.label.style.left=(vector.x*.5+.5)*container.clientWidth+'px';item.label.style.top=(-vector.y*.5+.5)*container.clientHeight+'px';item.label.style.visibility=vector.z<1?'visible':'hidden';}renderer.render(scene,camera);container.dataset.actorX=actor.position.x.toFixed(3);container.dataset.actorZ=actor.position.z.toFixed(3);container.dataset.rendered='true';container.dataset.drawCalls=String(renderer.info.render.calls);
       }frame=requestAnimationFrame(draw);}
+      cast.personalize(container,source,lifetime,current);
       frame=requestAnimationFrame(draw);
-      cleanup=()=>{cancelAnimationFrame(frame);observer.disconnect();visibility?.disconnect();canvas.removeEventListener('pointerdown',onDown);canvas.removeEventListener('pointermove',onMove);canvas.removeEventListener('pointerup',onUp);canvas.removeEventListener('pointercancel',onUp);canvas.removeEventListener('wheel',onWheel);canvas.removeEventListener('keydown',onKey);canvas.removeEventListener('keyup',onKeyUp);scene.background?.dispose?.();scene.traverse(node=>{if(node.isInstancedMesh)node.dispose();node.skeleton?.dispose();node.geometry?.dispose();for(const key of ['map','bumpMap','roughnessMap','gradientMap'])node.material?.[key]?.dispose();if(node.material&&!materials.has(node.material))node.material.dispose();});materials.forEach(m=>m.dispose());reflection.dispose();renderer.dispose();};
-    }catch{
+      cleanup=()=>{cancelAnimationFrame(frame);observer.disconnect();visibility?.disconnect();canvas.removeEventListener('pointerdown',onDown);canvas.removeEventListener('pointermove',onMove);canvas.removeEventListener('pointerup',onUp);canvas.removeEventListener('pointercancel',onUp);canvas.removeEventListener('wheel',onWheel);canvas.removeEventListener('keydown',onKey);canvas.removeEventListener('keyup',onKeyUp);scene.background?.dispose?.();scene.traverse(node=>{if(node.isInstancedMesh)node.dispose();node.skeleton?.dispose();node.geometry?.dispose();for(const key of ['map','bumpMap','roughnessMap','gradientMap'])node.material?.[key]?.dispose();if(node.material&&!materials.has(node.material))node.material.dispose();});materials.forEach(m=>m.dispose());reflection.dispose();renderer.dispose();renderer.forceContextLoss?.();};
+    }catch(error){
+      if(!current()||error.name==='AbortError'){handle.dispose();return handle;}
       if(active&&container.isConnected)container.innerHTML='<img class="scene-fallback" src="'+ParallelLife.cover({key:options.kind})+'" alt="'+(options.language==='en'?'Activity illustration':'当前活动的插画场景')+'"><div class="scene-unavailable">'+(options.language==='en'?'3D is unavailable on this device. Showing an activity illustration.':'此设备的 3D 场景暂不可用，当前显示活动插画。')+'</div>';
+      handle.dispose();
     }
     return handle;
   }
-  root.ParallelScene={mount};
+  root.ParallelScene={mount,reset,at:node=>live.get(node)};
 })(globalThis);

@@ -1,6 +1,6 @@
 # Original avatar mesh
 
-`sculpt-avatar.py` produces `public/assets/models/parallel-avatar-v2.glb`: original smooth implicit surfaces with tapered arms and legs, a shaped waist and shoulders, 17 skin bones, hands, fitted sleeves, pants, shorts and three shoe shapes. It uses no purchased character, photo texture or external model service. Facial geometry and the hairstyle remain parameterized by the appearance extracted from the owner's generated anime artwork. This is a mobile-oriented stylized rig, not a bespoke cinematic likeness.
+`sculpt-avatar.py` produces `tests/reference-rig/parallel-avatar-v2.glb`: original smooth implicit surfaces with tapered arms and legs, a shaped waist and shoulders, 17 skin bones, hands, fitted sleeves, pants, shorts and three shoe shapes. It uses no purchased character, photo texture or external model service. Facial geometry and the hairstyle remain parameterized by the appearance extracted from the owner's generated anime artwork. This is a mobile-oriented stylized rig, not a bespoke cinematic likeness.
 
 Build-time Python dependencies used for the checked-in mesh: NumPy and scikit-image 0.25.2. They are not required by the deployed application. Run `python3 scripts/sculpt-avatar.py` in an environment with those dependencies. The GLB includes inverse bind matrices and normalized four-bone weights. Garment winding and independent cloned skeletons are covered by `tests/render-geometry.test.mjs`.
 

@@ -9,7 +9,44 @@ function sourceBytes(image) {
   return Uint8Array.from(atob(image.slice(image.indexOf(',')+1)),c=>c.charCodeAt(0));
 }
 
-function request(bytes,signal,onStage) {
+// Never allocate multiple Python heaps at once, even in a group scene.
+let running;
+const waiting=new Set();
+function pump(){
+  if(running)return;
+  for(const job of waiting){
+    waiting.delete(job);
+    const {signal,bytes,onStage,resolve,reject}=job;
+    signal.removeEventListener('abort',job.remove);
+    if(signal.aborted){reject(abortError());continue;}
+    running=job;
+    function done(){
+      signal.removeEventListener('abort',done);
+      if(running!==job)return;
+      running=undefined;
+      pump();
+    }
+    // runWorker registers its termination listener first. An aborted worker
+    // releases its slot immediately, even if its promise is still settling.
+    const work=runWorker(bytes,signal,onStage);
+    signal.addEventListener('abort',done,{once:true});
+    work.then(resolve,reject).then(done);
+    return;
+  }
+}
+function request(bytes,signal,onStage){
+  if(signal.aborted)return Promise.reject(abortError());
+  return new Promise((resolve,reject)=>{
+    const job={bytes,signal,onStage,resolve,reject,remove(){
+      waiting.delete(job);
+      reject(abortError());
+    }};
+    signal.addEventListener('abort',job.remove,{once:true});
+    waiting.add(job);
+    pump();
+  });
+}
+function runWorker(bytes,signal,onStage) {
   return new Promise((resolve,reject)=>{
     const worker=new Worker(new URL('./fit-worker.js',import.meta.url),{type:'module'});
     const fail=()=>finish(Error('3D unavailable'));
@@ -29,7 +66,7 @@ function request(bytes,signal,onStage) {
       else if(data?.stage==='fitting')onStage();
       else fail();
     };
-    worker.postMessage(bytes,[bytes.buffer]);
+    try{worker.postMessage(bytes,[bytes.buffer]);}catch{fail();}
   });
 }
 
@@ -78,7 +115,7 @@ function acquire(source,listener,signal) {
   return job.promise;
 }
 
-// Keep the normal scene visible until both the fitting and WebGL loader succeed.
+// Show the detailed stock cast until the personalized model has loaded.
 export function upgrade(node,source,options,record,current) {
   const {signal}=record.abort;
   if(!current()||!globalThis.Worker||!globalThis.WebAssembly)return;
@@ -99,6 +136,11 @@ export function upgrade(node,source,options,record,current) {
         if(current())prompt.textContent=label('正在生成分身…','Fitting your avatar…');
       },signal);
       if(!current())return;
+      if(record.replace){
+        await record.replace(model);
+        if(current()){prompt.remove();node.dataset.portrait='strands';}
+        return;
+      }
       const viewer=await import('./viewer.js');
       if(!current())return;
       const canvas=document.createElement('canvas');
@@ -115,14 +157,31 @@ export function upgrade(node,source,options,record,current) {
     }catch(error){
       if(!current()||error.name==='AbortError')return;
       prompt.disabled=false;
-      prompt.textContent=label('使用基础形象 · 重试精细 3D','Basic avatar · Retry detailed 3D');
+      prompt.textContent=label('重试匹配我的头像','Retry matching my avatar');
     }
   }
   prompt.onclick=start;
-  const link=navigator.connection;
-  // Do not automatically start a large download on a metered or constrained device.
-  if(!reuse(source)&&(link?.saveData || link?.type==='cellular'||['slow-2g','2g','3g'].includes(link?.effectiveType) ||
-      navigator.deviceMemory<=4 || /iPhone|iPad|Android/i.test(navigator.userAgent))){
-    prompt.textContent=label('加载精细 3D · 约 30 MB','Load detailed 3D · ~30 MB');
+  if(!reuse(source)&&constrained()){
+    prompt.textContent=label('匹配我的头像 · 约 30 MB','Match my avatar · ~30 MB');
   }else start();
+}
+
+export function constrained(){
+  const link=navigator.connection;
+  return Boolean(link?.saveData||link?.type==='cellular'||['slow-2g','2g','3g'].includes(link?.effectiveType)||
+    navigator.deviceMemory<=4||/iPhone|iPad|Android/i.test(navigator.userAgent));
+}
+
+export async function fitParticipant(person,signal,current){
+  const url=person?.image;
+  if(signal.aborted||!current()||!person?.id||typeof url!=='string'||
+    url.split('/').some(part=>part==='.'||part==='..')||
+    !url.startsWith('/api/community/portrait/'+encodeURIComponent(person.id)+'/')||
+    !/^\/api\/community\/portrait\/[a-z0-9_-]+\/[a-z0-9._-]+(?:%23[a-f0-9]{6})?$/i.test(url))return;
+  const res=await fetch(url,{credentials:'same-origin',redirect:'error',signal});
+  if(signal.aborted||!res.ok||!current()||!/^image\/(webp|jpeg|png)\b/i.test(res.headers.get('Content-Type')||'')||
+    Number(res.headers.get('Content-Length'))>1500000)return;
+  const bytes=new Uint8Array(await res.arrayBuffer());
+  if(!current()||!bytes.length||bytes.length>1500000)return;
+  return request(bytes,signal,()=>{});
 }

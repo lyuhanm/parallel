@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-await import('../public/face-surface.js');
+await import('./reference-rig/face-surface.js');
 const {front,mouthPoint}=globalThis.ParallelFaceSurface;
 test('the old mouth corners intersect the face but the new lips stay outside every supported face shape',()=>{
  assert(front(.037,-.139,{chinLength:1.1})>.235,'reproduces the invisible original mouth corner');

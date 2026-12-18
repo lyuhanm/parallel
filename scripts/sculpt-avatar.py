@@ -5,7 +5,7 @@ import json, struct, pathlib
 import numpy as np
 from skimage.measure import marching_cubes
 
-OUT=pathlib.Path(__file__).resolve().parents[1]/'public/assets/models/parallel-avatar-v2.glb'
+OUT=pathlib.Path(__file__).resolve().parents[1]/'tests/reference-rig/parallel-avatar-v2.glb'
 step=.011
 origin=np.array([-.66,-.025,-.34])
 grid=np.stack(np.meshgrid(np.arange(-.66,.67,step),np.arange(-.025,2.02,step),np.arange(-.34,.39,step),indexing='ij'),-1)

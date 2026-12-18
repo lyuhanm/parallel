@@ -1,0 +1,81 @@
+#modal:has(.campus-days){width:742px;overscroll-behavior:contain;scrollbar-color:#bac6ab transparent;scrollbar-width:thin}
+#modal:has(.campus-days) .modal-header h2{font-size:23px}
+.campus-days{
+ --cd-leaf:#41684f;--cd-text:#2f4537;--cd-light:#edf1e5;--cd-edge:#dce4d3;--cd-paper:#f8f9f2;--cd-warm:#fff0d4;
+ color:var(--cd-text);font-size:14px;line-height:1.45;overflow-wrap:anywhere
+}
+.campus-days button{
+ font:inherit;color:var(--cd-leaf);background:var(--cd-paper);padding:8px 13px;min-height:36px;
+ border:1px solid var(--cd-edge);border-radius:10px;font-size:13px;font-weight:550;cursor:pointer
+}
+.campus-days button:focus-visible,.campus-days input:focus-visible,.campus-days textarea:focus-visible{outline:3px solid #ca8b3d;outline-offset:1px}
+.campus-days button[aria-pressed=true]{background:var(--cd-light);border-color:#8eab86;color:#2d5643}
+.campus-days button.cd-confirm,.campus-days .cd-tabs button[aria-pressed=true],.campus-days .cd-dates button[aria-pressed=true]{background:var(--cd-leaf);border-color:var(--cd-leaf);color:white}
+@media(hover:hover){.campus-days button:hover{border-color:var(--cd-leaf);filter:brightness(.96)}}
+.campus-days small{display:block;font-size:12px;line-height:1.42;color:#60725e}
+.campus-days h4{margin:21px 0 8px;font-size:15px}
+.campus-days .cd-hint,.campus-days [role=status]{font-size:12px;line-height:1.55;margin:8px 0;color:#5c705e}
+.campus-days [role=status]:empty{display:none}
+.campus-days [role=status]:not(:empty){padding:9px 14px;border-radius:10px;background:var(--cd-warm);color:#725328}
+.campus-days .cd-tabs,.campus-days .cd-dates{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;background:var(--cd-light);padding:4px;border-radius:13px}
+.campus-days .cd-tabs button,.campus-days .cd-dates button{background:transparent;border-color:transparent;padding:6px 2px}
+.campus-days .cd-dates{display:flex;background:none;padding:0;margin:0 0 12px}
+.campus-days .cd-dates button{flex:1;max-width:90px}
+.campus-days .cd-dates button small{font-size:11px;color:inherit;opacity:.9}
+.campus-days .cd-activation,.campus-days .cd-switch,.campus-days .cd-memory{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:14px 3px}
+.campus-days .cd-activation button,.campus-days .cd-memory button{flex-shrink:0}
+.campus-days .cd-switch,.campus-days .cd-memory{border-bottom:1px solid var(--cd-edge)}
+.campus-days .cd-switch{cursor:pointer}
+.campus-days .cd-switch input{
+ -webkit-appearance:none;appearance:none;display:block;cursor:pointer;border:none;flex-shrink:0;
+ width:42px;height:25px;margin:0;background:#ced6c9;border-radius:25px;padding:3px
+}
+.campus-days .cd-switch input:checked{background:var(--cd-leaf)}
+.campus-days .cd-switch input:before{content:'';display:block;width:19px;height:19px;border-radius:50%;background:white;box-shadow:0 1px 3px #21391623}
+.campus-days .cd-switch input:checked:before{transform:translateX(17px)}
+.campus-days .cd-card{display:grid;grid-template-columns:46% 1fr;gap:17px;border-radius:16px;background:var(--cd-paper);border:1px solid var(--cd-edge);overflow:hidden;align-items:center}
+.campus-days .cd-card canvas{display:block;aspect-ratio:8/5;width:100%;image-rendering:pixelated;background:#eae9d2}
+.campus-days .cd-detail{padding:12px 15px 12px 0}
+.campus-days .cd-detail h3{font-family:var(--serif);font-weight:600;font-size:22px;line-height:1.25;margin:6px 0}
+.campus-days .cd-detail p{color:#506452;font-size:13px;line-height:1.55;margin:5px 0}
+.campus-days .cd-detail meter{width:100%;display:block;accent-color:#608653;height:10px}
+.campus-days .cd-detail meter::-webkit-meter-optimum-value{background:#799955}
+.campus-days .cd-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:12px 0}
+.campus-days .cd-list{display:grid;gap:5px}
+.campus-days .cd-list button{display:grid;align-items:center;text-align:start;grid-template-columns:46px 8px 1fr minmax(62px,30%);gap:10px;background:transparent;border-color:transparent;padding-block:7px}
+.campus-days .cd-list button[aria-pressed=true]{background:var(--cd-light);border-color:var(--cd-edge)}
+.campus-days .cd-list time{font-variant-numeric:tabular-nums}
+.campus-days .cd-list b{color:var(--cd-text);font-weight:550}
+.campus-days .cd-list small{text-align:end}
+.campus-days .cd-list i{border-radius:50%;width:8px;height:8px;background:#809d6c}
+.campus-days i.cd-people{background:#ce806d}
+.campus-days i.cd-move{background:#dfae42}
+.campus-days i.cd-learn{background:#7399b0}
+.campus-days i.cd-balance{background:#aa87ad}
+.campus-days .cd-blank{margin:15px 0;background:var(--cd-paper);padding:24px;border-radius:15px;text-align:center}
+.campus-days .cd-entry{display:block;margin-top:18px}
+.campus-days .cd-entry textarea{display:block;width:100%;margin-top:8px;padding:12px;border:1px solid var(--cd-edge);border-radius:13px;resize:vertical;font-size:15px;line-height:1.5;color:var(--cd-text);background:white}
+.campus-days .cd-preview{background:var(--cd-light);padding:12px 14px;border-radius:14px}
+.campus-days .cd-preview p{color:var(--cd-text);font-size:14px;margin:0 0 6px}
+.campus-days .cd-memory>div+div{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}
+.campus-days .cd-preview button+button{margin-left:6px}
+.campus-days .cd-memory button{padding:6px 8px;font-size:12px}
+.campus-days .cd-memory [data-cd=delete],.campus-days [data-cd=clear]{color:#90493c;background:#fff6ef;border-color:#f3d9cf}
+.campus-days .cd-memory:last-of-type{margin-bottom:12px}
+@media(max-width:620px){
+ #modal:has(.campus-days) .modal-content{padding:14px}
+ #modal:has(.campus-days) .modal-header{padding:14px 14px 0}
+ .campus-days .cd-card{display:block}
+ .campus-days .cd-detail{padding:12px}
+ .campus-days .cd-detail h3{font-size:20px}
+ .campus-days .cd-list button{padding:7px 5px;gap:7px;grid-template-columns:40px 8px 1fr minmax(50px,29%)}
+ .campus-days .cd-tabs,.campus-days .cd-dates{gap:1px}
+ .campus-days .cd-tabs button,.campus-days .cd-dates button{font-size:12px;padding-inline:0}
+ .campus-days .cd-dates button small{font-size:10px}
+ .campus-days .cd-tools button{padding-inline:9px;font-size:12px}
+ .campus-days .cd-entry textarea{font-size:16px}
+}
+@media(max-width:480px){
+ .campus-days .cd-card+.cd-tools{display:grid;grid-template-columns:1fr 1fr;align-items:stretch}
+ .campus-days .cd-card+.cd-tools button:last-child:nth-child(odd){grid-column:1/-1}
+}

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {upgrade,clear} from '../public/portrait3d/portrait.js';
+import {upgrade,clear,fitParticipant} from '../public/portrait3d/portrait.js';
 
 const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
 const ui=read('public/v9.js');
@@ -142,7 +142,13 @@ test('changing image or session cancels the older job even for the same owner',a
 });
 
 test('the app shell excludes portrait assets and only versioned runtime files are immutable',()=>{
-  assert.doesNotMatch(read('public/sw.js'),/portrait3d/);
+  const sw=read('public/sw.js');
+  const ctx={};
+  vm.runInNewContext(sw.slice(0,sw.indexOf('const ASSETS='))+';this.shell=FILES;this.lazy=ON_DEMAND',ctx);
+  assert.ok(!ctx.shell.some(f=>f.includes('portrait3d')));
+  assert.ok(ctx.lazy.some(f=>f.endsWith('long.glb')));
+  assert.ok(ctx.lazy.every(f=>!/(?:api|runtime|fit-worker)\//.test(f)&&!f.includes('worker')));
+  assert.ok(ctx.lazy.every(f=>read('public/'+f).length>0));
   const {version,sha256}=JSON.parse(read('scripts/portrait-runtime.json'));
   assert.ok(Object.values(sha256).every(value=>/^[a-f0-9]{64}$/.test(value)));
   const worker=read('public/portrait3d/fit-worker.js');
@@ -150,4 +156,38 @@ test('the app shell excludes portrait assets and only versioned runtime files ar
   assert.doesNotMatch(worker,/https?:|\/api\/|indexedDB|localStorage/);
   const routes=JSON.parse(read('vercel.json')).headers.filter(r=>r.source.includes('portrait3d'));
   assert.deepEqual(routes.map(r=>r.source),['/portrait3d/runtime/'+version+'/(.*)']);
+});
+
+test('only authorized participant routes can queue behind an owner fit, cancelled peers release their place',async t=>{
+  const {workers,open}=preview(t);
+  const fetched=[];
+  t.mock.method(globalThis,'fetch',async url=>{
+    fetched.push(url);
+    return new Response(new Uint8Array([5,8,1]),{headers:{'Content-Type':'image/webp'}});
+  });
+  const first=new AbortController(),second=new AbortController();
+  const route='/api/community/portrait/user/';
+  const peer=(image,signal=first.signal,current=true)=>fitParticipant({id:'user',image},signal,()=>current);
+  for(const url of ['https://example.invalid/test',route+'..',route+'v1?foo',route+'%2f','/api/community/portrait/other/v1']){
+    assert.equal(await peer(url),undefined);
+  }
+  await peer(route+'v1',first.signal,false);
+  assert.deepEqual(fetched,[]);
+  open();
+  const a=peer(route+'v1-sweater-%23c633ff'),b=peer(route+'v2',second.signal);
+  await tick();
+  second.abort();
+  await assert.rejects(b,{name:'AbortError'});
+  const c=peer(route+'v3');
+  await tick();
+  assert.equal(workers.length,1);
+  clear();
+  assert.equal(workers.length,2);
+  workers[1].message('ready');
+  await a;
+  await tick();
+  assert.equal(workers.length,3);
+  first.abort();
+  await assert.rejects(c,{name:'AbortError'});
+  assert.ok(workers.every(w=>w.closed));
 });

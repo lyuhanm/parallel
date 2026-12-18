@@ -1,45 +1,61 @@
-# Detailed avatar previews
+# Campus world and detailed avatars
 
-The profile and outfit modal fit the signed-in owner's existing square 2D
-illustration in a dedicated browser worker. New images use the same fitter
-when they become the current illustration. Existing accounts need no data
-migration. The map, other users' public cards, shared scenes, 2D image
-generation and outfit saving keep their existing paths and billing behavior.
+The homepage, close-up, profile, wardrobe, shared activities, public avatar
+cards and face-to-face chat use the same 17-joint character system. Seven
+procedurally illustrated stock characters ship with the client. These also
+serve visitors and accounts without a usable illustration. The previous rig
+lives exclusively under tests/reference-rig for historical regression tests.
+A device without WebGL shows an activity illustration.
 
-The fitter reads the current artwork from memory, runs the Python geometry
-code with Pyodide, and transfers a validated GLB back to the viewer. It does
-not upload the illustration or GLB, call an AI endpoint, or save a model
-in browser storage. One model is shared across previews of the same image
-during a login session. Closing the last preview expires it after five
-minutes. An identity change clears it immediately.
+## Where the data goes
 
-## Running and testing
+- The signed-in owner's current square illustration is fitted in a dedicated
+  browser worker. New illustrations enter the same path. The worker runs
+  Python with Pyodide and transfers a GLB to the renderer. Geometry and the
+  original image stay on device during fitting. No AI or migration is required.
+  Existing 2D generation and outfit-saving permissions and costs still apply.
+- Only the current owner's model is reused, keyed by session and image. The
+  cache expires five minutes after the last preview closes, or immediately
+  on an identity change. Participant fitting uses only visible, same-origin
+  community portrait routes with matching IDs and existing server checks.
+  It never reuses another participant's model in a later scene. Jobs are
+  serialized. Switching accounts disposes renderers and pending jobs.
+- On phones and constrained networks the owner can explicitly request
+  matching. Other participants retain detailed stock models on those devices.
+  The first match downloads roughly 30 MiB of uncompressed runtime packages.
+  Stock GLBs and map geometry are requested on demand. The service worker
+  caches public assets only. It excludes generated models, personal images,
+  fitting runtime files and API responses.
+- The pixel campus uses bundled OpenFreeMap / OpenMapTiles / OpenStreetMap
+  geography under ODbL 1.0. See public/assets/maps/stanford/NOTICE.json.
+  Anonymous ambient walkers are decoration. Only existing authorized
+  community results can open another person's card. Visitors can try outfits,
+  see the same look on the map, and play a scripted conversation. The
+  sample sends no messages and resets on reload or sign-in.
+- The optional seven-day planner, preferences and diary are local to this
+  browser and scoped by account. Notes and opt-in cues from new, successfully
+  sent human messages use bilingual rules. No chat transcript is imported.
+  The plan can animate the guest world. For a signed-in account the server
+  remains authoritative for activity, presence, messages and shared events.
+  The planner does not post or make commitments for anyone.
 
-Use Node 24 and the project's locked dependencies. Run `pnpm test` and
-`pnpm run build`. For local development, run `node scripts/build-portrait.mjs`
-before starting the development server, and repeat after editing the fitter.
-The build verifies SHA-256 hashes for the pinned public runtime packages
-and writes generated assets to the ignored public/portrait3d/runtime directory.
-Serve the emitted files from the app origin, including mjs, wasm, whl and zip.
-Only the versioned dependency directory is immutable. Keep the worker import,
-lock and cache rule in sync when changing versions.
+## Verification and deployment
 
-- With test credentials and a test database, check an owner with a saved WebP
-  portrait and one without a portrait. Inspect face, full, upper, lower and
-  shoes, open the wardrobe, change a colour without saving, and close it.
-- Confirm both preview stages reuse the same completed model. Switch accounts
-  during fitting and verify the first account's result never appears.
-- Block the runtime in the browser. The basic scene should stay usable.
-  Re-enable the runtime and retry. Test a phone and a data-saving connection.
-- To roll back, restore the previous production deployment. No model rows,
-  schema changes or new environment variables are involved.
+Use Node 24 with the locked pnpm dependencies. Run pnpm test and pnpm run
+build. For local development run node scripts/build-portrait.mjs before
+starting the development server and repeat after editing the fitter. The
+build verifies pinned package hashes and writes generated assets to the
+ignored public/portrait3d/runtime directory. Serve mjs, wasm, whl and zip
+files from the application origin. Only the versioned dependency directory
+is immutable. Keep the worker import, lock and cache rule in sync.
 
-## Limits
+Check guest and test accounts in both languages. Try profile reload,
+rotation, face and outfit cameras, a quick outfit change, gestures, map
+navigation, peer selection, a chat, and switching accounts during fitting.
+Disable the worker to verify the stock scene stays usable and can retry.
+Verify a low-memory phone before relying on automatic fitting. Hair behind
+the head and profile depth are inferred. Atypical or obscured faces can
+still need review.
 
-The first load requires roughly 30 MiB of uncompressed runtime files plus
-generic clothing geometry. Phones and constrained connections prompt before
-starting. The fallback covers unavailable WebAssembly or WebGL, missing
-packages, invalid drawings and fitting failures. Low-memory devices can
-still struggle. The fitter targets square, front-facing campus illustrations.
-Occluded or atypical faces may fit poorly. Profile depth and the back of the
-hair are inferred. Browser fitting omits the offline lip render refinement.
+Deploy a clean checkout to the existing project. No schema change or new
+environment variable is required. To roll back, restore the previous deployment.

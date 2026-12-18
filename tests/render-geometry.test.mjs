@@ -2,11 +2,11 @@ import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import * as T from '../public/vendor/three-r180.js';
-await import('../public/hair-surface.js');
-await import('../public/avatar-model.js');
-const modelBytes=readFileSync(new URL('../public/assets/models/parallel-avatar-v2.glb',import.meta.url));await ParallelAvatarModel.prepare(modelBytes.buffer.slice(modelBytes.byteOffset,modelBytes.byteOffset+modelBytes.byteLength));
-await import('../public/character.js');
-await import('../public/face-surface.js');
+await import('./reference-rig/hair-surface.js');
+await import('./reference-rig/avatar-model.js');
+const modelBytes=readFileSync(new URL('./reference-rig/parallel-avatar-v2.glb',import.meta.url));await ParallelAvatarModel.prepare(modelBytes.buffer.slice(modelBytes.byteOffset,modelBytes.byteOffset+modelBytes.byteLength));
+await import('./reference-rig/character.js');
+await import('./reference-rig/face-surface.js');
 await import('../public/expression.js');
 
 function canvas(){const gradient={addColorStop(){}};const ctx=new Proxy({createRadialGradient:()=>gradient,createLinearGradient:()=>gradient},{get:(o,k)=>k in o?o[k]:()=>{}});return {width:0,height:0,getContext:()=>ctx};}

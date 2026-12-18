@@ -1,0 +1,495 @@
+// The fitted and default characters share the same 17-joint bind pose.
+// All gesture directions are actor-local, even after a turn or a manual move.
+import * as T from '../vendor/three-r180.js';
+
+const V = T.Vector3, Q = T.Quaternion;
+const Z = new V(0, 0, 1);
+const sides = ['Right', 'Left']; // the props use index 0 for the hand at negative X
+const sceneScale = 1.55;
+const ease = (x, a = 0, b = 1) => T.MathUtils.smoothstep(x, a, b);
+const clamp = T.MathUtils.clamp;
+const gestures = new Set(['wave', 'nod', 'dance', 'cheer', 'talk']);
+
+// Open the mouth along the signed lip seam measured from this exact atlas.
+// Use the bind position to gate the shader to the front facial patch. Ink and
+// emissive colour share the same displaced UV and the same recessed lining.
+function surfaceMotion({mesh, face, bones}) {
+  if (!face || ![face.lipY, face.lipCurve, face.half].every(Number.isFinite) || face.half <= 0) return;
+  const material = mesh.material;
+  const eyes = material.onBeforeCompile;
+  const key = material.customProgramCacheKey();
+  const seam = new T.Vector4(face.lipY, face.lipCurve, face.half, 0);
+  const right = mesh.skeleton.bones.indexOf(bones.RightHand);
+  const wrist = new V().setFromMatrixPosition(mesh.skeleton.boneInverses[right].clone().invert());
+  const palm = new T.Vector4(wrist.x,wrist.y,wrist.z,0);
+  material.customProgramCacheKey = () => key + '-speech-wave-1';
+  material.onBeforeCompile = function(shader, renderer) {
+    eyes.call(this, shader, renderer);
+    shader.uniforms.lipSeam = { value: seam };
+    shader.uniforms.palmOrigin = {value:palm};
+    shader.uniforms.palmAxis = {value:indexSide};
+    shader.uniforms.fingers = {value:down};
+    // The hand has one joint. Uncurl and fan the finger tips slightly while
+    // waving, leaving the wrist and palm locked to the animated skeleton.
+    shader.vertexShader = `
+      varying vec2 lipPosition;
+      uniform vec4 palmOrigin;
+      uniform vec3 palmAxis, fingers;
+    ` + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      lipPosition = position.xz;
+      if (palmOrigin.w > 0. && abs(skinIndex.x - ${right}.0) < .5) {
+        vec3 offset = position - palmOrigin.xyz;
+        float depth = dot(offset,fingers);
+        float radial = dot(offset,palmAxis);
+        float spread = smoothstep(.052,.122,depth) * palmOrigin.w;
+        transformed += spread * (palmAxis * (.57*radial) - cross(palmAxis,fingers) * .006);
+      }`);
+    shader.fragmentShader = 'uniform vec4 lipSeam; varying vec2 lipPosition;\n' +
+      shader.fragmentShader.replace('vec4 portraitInk = texture2D(map,portraitUV);', `
+        float lx = lipPosition.x / lipSeam.z;
+        float ly = vMapUv.y * 1024. - lipSeam.x - lipSeam.y * min(1., lx * lx);
+        float gap = 0.;
+        if (lipSeam.w > .001 && lipPosition.y > .035 && abs(lx) < 1. && abs(ly) < 74.) {
+          gap = 29. * lipSeam.w * (1. - smoothstep(.12, 1., abs(lx)));
+          float lift = clamp(ly, -.24 * gap, .76 * gap);
+          portraitUV.y -= lift * (1. - smoothstep(26.,74.,abs(ly))) / 1024.;
+        }
+        vec4 portraitInk = texture2D(map,portraitUV);
+        if (gap > .2) {
+          float depth = ly + .24 * gap;
+          float cover = smoothstep(-1.,1.,min(depth,gap-depth));
+          vec3 lining = mix(vec3(.110,.025,.031),vec3(.39,.084,.092),smoothstep(.5,.88,depth/gap));
+          float teeth = smoothstep(9.,20.,gap) * (1.-smoothstep(.13,.24,depth/gap));
+          lining = mix(lining, vec3(.82,.67,.52), teeth * (1.-smoothstep(.35,.75,abs(lx))));
+          portraitInk.rgb = mix(portraitInk.rgb, lining, cover);
+        }`);
+  };
+  material.needsUpdate = true;
+  return {seam,palm};
+}
+
+// The skirt is attached to the pelvis, not either thigh. Lay its front over
+// both knees when seated and let each side follow the nearer leg during a step.
+function skirtDrape(geometry) {
+  const p = geometry.attributes.position, n = geometry.attributes.normal;
+  const first = geometry.userData.skirtStart;
+  if (!Number.isInteger(first) || first < 0) return;
+  const base = p.array.slice(), seated = base.slice();
+  const depth = .312;
+  for (let i = first; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const u = clamp((.799 - y) / depth, 0, 1);
+    const rx = .155 + .053*u, rz = .106 + .028*u;
+    const a = Math.atan2(x/rx, (z+.003)/rz), s = Math.sin(a), c = Math.cos(a);
+    const pleat = clamp((Math.hypot(x/rx, (z+.003)/rz)-1)*rz, -.009,.009);
+    const rise = ease(u,0,.36), back = ease(u,.09,1), hem = ease(u,.73,1);
+    const flat = Math.sign(c) * Math.pow(Math.max(0,1-Math.abs(s)**4.3),1/4.3);
+    const front = ease(flat,-.05,.78);
+    const inset = .012*clamp(-s*n.getX(i)-c*n.getZ(i),0,1)*rise;
+    const dx = s*(.166 + .044*rise + .019*u + pleat - inset);
+    const dy = Math.max(.650, .799 + (-.057 + .114*Math.max(0,flat) + .086*Math.min(0,flat))*rise
+      + (pleat-inset)*flat - .003*hem - .111*ease(u,.77,1)*Math.max(0,flat));
+    const dz = (1-back)*Math.min(c,0)*.11 + .232*(back+(u-back)*ease(.5+.5*c)) +
+      front*(.121+.086*ease(u,0,.79)) + .55*pleat*hem - inset*front*ease(u,.55,.84);
+    const blend = ease(u,0,.135);
+    seated[3*i] = x + (dx-x)*blend;
+    seated[3*i+1] = y + (dy-y)*blend;
+    seated[3*i+2] = z + (dz-z)*blend;
+  }
+  let prior = 'standing';
+  return (pose, right, left) => {
+    if (pose === prior && pose !== 'walk') return;
+    prior = pose;
+    if (pose === 'walk') {
+      for (let i = first; i < p.count; i++) {
+        const x = base[3*i], y = base[3*i+1], z = base[3*i+2];
+        const u = clamp((.799-y)/depth,0,1);
+        const swing = (right+(left-right)*ease(.5+x/.195))*u*ease(u,.15,.46)*depth;
+        const travel = swing*(.61+.39*ease(.5+(swing<0?-z:z)/.22));
+        p.setXYZ(i, x*(1+.068*u), y+.13*Math.abs(travel), z*(1+.18*ease(u,.065,.345))+travel);
+      }
+    } else p.array.set(pose === 'sit' ? seated : base);
+    p.needsUpdate = true;
+    geometry.computeVertexNormals();
+  };
+}
+
+const down = new V(-.11,-1,.10).normalize();
+const palmNormal = new V(.47,0,.88).cross(down).normalize();
+const indexSide = down.clone().cross(palmNormal).normalize();
+const handFrame = new Q().setFromRotationMatrix(new T.Matrix4().makeBasis(indexSide,down,palmNormal)).invert();
+
+export function createActor(world, options, x, z, instance) {
+  const group = new T.Group();
+  group.position.set(x,0,z);
+  const rig = group.userData;
+  let model, b, scale, hip0, motion, drape, skirt, closed = false;
+  let wardrobe = options.wardrobe || {};
+  const grips = [new T.Group(), new T.Group()];
+  const faceCentre = new T.Group();
+  const seed = globalThis.ParallelExpression?.seed([options.name,x,z].join('|')) ?? .31;
+  const angle = seed * Math.PI * 2;
+  let lastTime, blend = 0, active, start = null;
+  const inv = new Q(), aim = new Q(), temp = new Q(), orientation = new Q();
+  const direction = new V(), local = new V(), pivot = new V(), pole = new V(), side = new V();
+  const frame = new T.Matrix4();
+  const hand = new V(), normal = new V();
+
+  function dimensions() {
+    const ratio = wardrobe.proportion === 'petite' ? .88 : wardrobe.proportion === 'tall' ? 1.08 : 1;
+    scale = sceneScale * ratio;
+    model.scene.scale.setScalar(scale);
+    b.Head.scale.setScalar(1/ratio);
+    faceCentre.position.set(0,.155,.01);
+    for (const grip of grips) grip.scale.setScalar(1/sceneScale);
+    rig.headY = 1.273*scale + .155*sceneScale;
+    rig.height = 1.273*scale + .327*sceneScale;
+    rig.shoulder = 1.131*scale;
+    rig.hip = (hip0.y + b.RightUpperLeg.position.y) * scale;
+    const garment = model.scene.getObjectByName('wear-skirt');
+    if (garment && garment !== skirt) {
+      skirt = garment;
+      drape = skirtDrape(garment.geometry);
+    }
+  }
+
+  function attach(next) {
+    model = next;
+    b = model.bones;
+    group.add(model.scene);
+    hip0 = b.Hips.position.clone();
+    b.Head.add(faceCentre);
+    const pair = suffix => sides.map(s=>b[s+suffix]);
+    const wrists = pair('Hand');
+    wrists.forEach((wrist,i)=>{
+      grips[i].position.set(i?.004:-.004,-.043,.005);
+      wrist.add(grips[i]);
+    });
+    Object.assign(rig, {
+      head: faceCentre, body:b.Chest, torso:b.Spine, arms:pair('UpperArm'),
+      elbows:pair('LowerArm'), hands:grips, wrists, legs:pair('UpperLeg'),
+      knees:pair('LowerLeg'), feet:pair('Foot')
+    });
+    motion = surfaceMotion(model);
+    drape = skirt = null;
+    dimensions();
+  }
+
+  // Solve in the unscaled parent frame to retain both segment lengths.
+  function reach(i, target) {
+    const arm = rig.arms[i], elbow = rig.elbows[i], wrist = rig.wrists[i];
+    arm.parent.updateWorldMatrix(true,false);
+    local.fromArray(target);
+    arm.parent.worldToLocal(local).sub(arm.position);
+    const l1 = elbow.position.length();
+    const l2 = hand.copy(wrist.position).add(grips[i].position).length();
+    const d = clamp(local.length(), Math.abs(l1-l2)+.0001, l1+l2-.0001);
+    if (local.lengthSq() < 1e-10) local.set(0,-1,0);
+    local.normalize();
+    pole.set(i?1:-1,-.55,-.18);
+    pole.addScaledVector(local,-pole.dot(local)).normalize();
+    const along = (l1*l1-l2*l2+d*d)/(2*d);
+    pivot.copy(local).multiplyScalar(along).addScaledVector(pole,Math.sqrt(Math.max(0,l1*l1-along*along)));
+    direction.copy(elbow.position).normalize();
+    arm.quaternion.setFromUnitVectors(direction,side.copy(pivot).normalize());
+    local.multiplyScalar(d).sub(pivot).normalize().applyQuaternion(inv.copy(arm.quaternion).invert());
+    elbow.quaternion.setFromUnitVectors(hand.normalize(),local);
+    wrist.quaternion.identity();
+  }
+
+  // Pose corrections live on this actor's private geometry. Keep only the
+  // changed bind coordinates so switching back to standing is lossless.
+  const displaced = new Map();
+  function restoreCloth() {
+    for (const [p, changes] of displaced) {
+      for (let j=0; j<changes.length; j+=2) p.setZ(changes[j],changes[j+1]);
+      p.needsUpdate = true;
+    }
+    displaced.clear();
+  }
+  function drapeOnSupport(bed) {
+    restoreCloth();
+    group.updateMatrixWorld(true);
+    const point = new V(), matrix = new T.Matrix4(), inverse = group.matrixWorld.clone().invert();
+    model.scene.traverseVisible(part=>{
+      if (!part.isSkinnedMesh || (!bed && part !== model.mesh)) return;
+      const {position:p,skinIndex,skinWeight} = part.geometry.attributes;
+      const seen = new Uint8Array(p.count), changes = [];
+      const {bones,boneInverses} = part.skeleton;
+      // A reclining actor's local Z points up. Account for skin-weighted
+      // rotations when pressing clothing and the back of the hair onto a bed.
+      const up = bed && bones.map((bone,i)=>
+        matrix.multiplyMatrices(bone.matrixWorld,boneInverses[i]).elements[9]);
+      for (const index of part.geometry.index.array) {
+        if (seen[index]) continue;
+        seen[index] = 1;
+        if (p.getZ(index)>-.018) continue;
+        part.getVertexPosition(index,point).applyMatrix4(part.matrixWorld);
+        let dz;
+        if (bed) {
+          const d = ((point.x-group.position.x)/.54)**2 + ((point.z-bed.pillowZ)/.274)**2;
+          const y = bed.surface + (d<1 ? .015+.076*Math.sqrt(1-d) : 0);
+          if (point.y>=y+.009) continue;
+          let gain=0;
+          for(let j=0;j<4;j++)
+            gain += up[skinIndex.getComponent(index,j)] * skinWeight.getComponent(index,j);
+          dz = Math.max(0,y+.005-point.y)/Math.max(.4,gain);
+        } else {
+          point.applyMatrix4(inverse);
+          // A loose tail should fall over the back of the chair.
+          const blend = ease(1.43-point.y-rig.baseY,0,.195)*ease(-point.z,.015,.076);
+          dz = Math.min(0,-.424 - point.z) * blend / Math.min(scale,sceneScale);
+        }
+        if (Math.abs(dz) < .00001) continue;
+        changes.push(index,p.getZ(index));
+        p.setZ(index,p.getZ(index)+dz);
+      }
+      if (changes.length) { p.needsUpdate=true; displaced.set(p,changes); }
+    });
+  }
+
+  function reset() {
+    restoreCloth();
+    for (const bone of Object.values(b)) bone.quaternion.identity();
+    b.Hips.position.copy(hip0);
+    model.scene.quaternion.identity();
+    faceCentre.quaternion.identity();
+    rig.seated = rig.lying = false;
+    rig.baseY = group.position.y = 0;
+    group.rotation.x = group.rotation.z = 0;
+    drape?.('standing');
+  }
+
+  function sit(seatTop=.52) {
+    reset();
+    rig.seated = true;
+    rig.seatTop = seatTop;
+    const hip = seatTop + .091*scale;
+    rig.baseY = group.position.y = hip - rig.hip;
+    // The bind knees sit slightly forward of the hip. Account for that
+    // offset so both soles remain flush for short and tall avatars.
+    const knee = b.RightLowerLeg.position;
+    const drop = -knee.y + rig.baseY/scale;
+    const theta = Math.acos(clamp(drop/Math.hypot(knee.y,knee.z),-1,1)) - Math.atan2(knee.z,-knee.y);
+    for (let i=0; i<2; i++) {
+      rig.legs[i].rotation.x = -theta;
+      rig.knees[i].rotation.x = theta;
+      rig.arms[i].rotation.set(-.87,0,i?-.28:.28);
+      rig.elbows[i].rotation.set(-1,0,i?-.35:.35);
+    }
+    drape?.('sit');
+    drapeOnSupport();
+  }
+
+  function lie(bed={surface:.82, footZ:1.43}) {
+    reset();
+    rig.lying = true;
+    active = null;
+    rig.bed = bed;
+    group.rotation.set(-Math.PI/2,0,0);
+    group.position.set(bed.x||0,bed.surface+.106*scale,bed.footZ);
+    b.Spine.rotation.x=.118;
+    b.Chest.rotation.x=.083;
+    b.Neck.rotation.x=.054;
+    rig.legs.forEach(leg=>leg.rotation.x=-.091);
+    rig.knees.forEach(knee=>knee.rotation.x=.266);
+    rig.feet.forEach(foot=>foot.rotation.x=-.175);
+    rig.arms.forEach((arm,i)=>arm.rotation.z=i?-.21:.21);
+    rig.elbows.forEach(elbow=>elbow.rotation.x=-.09);
+    group.updateMatrixWorld(true);
+    const pillowZ = faceCentre.getWorldPosition(local).z;
+    rig.support = {...bed,pillowZ};
+    drapeOnSupport(rig.support);
+    rig.baseY = group.position.y;
+    model.eyes.update({blink:1});
+  }
+
+  function dress(w) {
+    wardrobe = w || {};
+    model.clothes.dress(wardrobe);
+    dimensions();
+    if (rig.seated) sit(rig.seatTop);
+    if (rig.lying) lie(rig.bed);
+  }
+
+  function replace(next) {
+    if (closed) { next.dispose(); return; }
+    if (model === next) return;
+    restoreCloth();
+    const previous = model;
+    const oldBones = b;
+    attach(next);
+    model.clothes.dress(wardrobe);
+    dimensions();
+    for (const name of Object.keys(b)) b[name].quaternion.copy(oldBones[name].quaternion);
+    b.Hips.position.copy(oldBones.Hips.position);
+    model.scene.quaternion.copy(previous.scene.quaternion);
+    if (rig.lying) lie(rig.bed);
+    if (rig.seated) { drape?.('sit'); drapeOnSupport(); }
+    previous.scene.removeFromParent();
+    previous.dispose();
+  }
+
+  // Rotate the raised arm continuously through vertical instead of taking
+  // the shortest arc, which flips the wrist at the top of a wave.
+  function swing(upper,child,theta,forward,weight) {
+    direction.copy(child.position).normalize();
+    aim.setFromAxisAngle(Z,Math.atan2(-direction.x,-direction.y)-theta);
+    direction.applyQuaternion(aim);
+    local.set(-Math.sin(theta),-Math.cos(theta),forward).normalize();
+    aim.premultiply(temp.setFromUnitVectors(direction,local));
+    upper.parent.getWorldQuaternion(inv).invert();
+    aim.premultiply(inv.multiply(orientation));
+    upper.quaternion.slerp(aim,weight);
+  }
+
+  function play(name) {
+    if (!gestures.has(name) || closed || rig.lying) return false;
+    active = name;
+    start = null;
+    return true;
+  }
+
+  function gesture(time) {
+    if (closed || rig.lying) return;
+    // Props add their own head accents and knee bends after the base pose.
+    // Keep the gaze anchor independent and preserve planted feet.
+    b.Head.quaternion.multiply(faceCentre.quaternion);
+    faceCentre.quaternion.identity();
+    if (rig.activityMotion === 'jog') {
+      for (let i=0; i<2; i++) rig.knees[i].rotation.x = -rig.legs[i].rotation.x-rig.feet[i].rotation.x;
+    } else if (rig.activityMotion === 'dance' && !rig.seated) {
+      for (let i=0; i<2; i++) rig.feet[i].rotation.x = -rig.knees[i].rotation.x;
+    }
+    if (!active) return;
+    start ??= time;
+    const t = time - start;
+    if (t >= 2.25) { active=null; return; }
+    const w = ease(t,0,.44)*(1-ease(t,1.74,2.25));
+    if (active === 'wave' || active === 'cheer') {
+      const beat = ease(t,.37,.65)*(1-ease(t,1.43,1.79));
+      const phase = 10.1*(t-.5);
+      const rock = beat*Math.cos(phase);
+      const elbow = 3.08+.185*rock;
+      const lift = active === 'cheer' ? 2.40 : 1.65;
+      group.getWorldQuaternion(orientation);
+      const forward = Math.sin(Math.PI*w);
+      swing(b.RightUpperArm,b.RightLowerArm,lift,.38+.74*forward,w);
+      swing(b.RightLowerArm,b.RightHand,elbow,.32+1.23*forward+.045*rock,w);
+      const tilt = elbow - Math.PI + .32*beat*Math.cos(phase-.49)+.068;
+      hand.set(Math.sin(tilt),Math.cos(tilt),.065+.093*rock).normalize();
+      normal.set(.14+.085*rock,.044,1);
+      side.crossVectors(hand,normal).normalize();
+      normal.crossVectors(side,hand);
+      aim.setFromRotationMatrix(frame.makeBasis(side,hand,normal)).multiply(handFrame);
+      aim.premultiply(b.RightLowerArm.getWorldQuaternion(inv).invert().multiply(orientation));
+      b.RightHand.quaternion.identity().slerp(aim,w);
+      if (active === 'cheer') {
+        b.LeftUpperArm.rotation.set(-.32*w,0,1.90*w);
+        b.LeftLowerArm.rotation.set(-.35*w,0,.46*w);
+      }
+    }
+    if (active === 'dance') {
+      for (let i=0;i<2;i++) {
+        rig.arms[i].rotation.set(-.21*w,0,(i?1:-1)*w*(.79+.37*Math.sin(6.6*t+i)));
+        rig.elbows[i].rotation.set(-.85*w,0,(i?1:-1)*.48*w);
+      }
+    }
+  }
+
+  function animate(time,walking,kind,deferGestures=false) {
+    if (closed) return;
+    const dt = lastTime == null ? .016 : clamp(time-lastTime,0,.05);
+    lastTime = time;
+    const sleeping = rig.lying || kind === 'sleep';
+    const speaking = !sleeping && (rig.talking || active === 'talk');
+    blend += ((speaking?1:0)-blend)*(1-Math.exp(-dt*9));
+    const e = globalThis.ParallelExpression?.sample(time,seed,blend,sleeping?'sleep':kind);
+    const t = active ? time-(start ?? time) : 0;
+    const w = ease(t,0,.42)*(1-ease(t,1.76,2.25));
+    model.eyes.update({
+      blink:sleeping?1:1-(e?.blink??1), lookX:(e?.gazeX||0)*100, lookY:(e?.gazeY||0)*100,
+      brow:(e?.browLift||0)*160+.22*w, smile:.25+.26*blend+.35*w
+    });
+    if (motion) {
+      const pulse = Math.max(0,Math.sin(time*13.4+angle)*.5+.33*Math.sin(time*19.1)+.33);
+      motion.palm.w = !sleeping && (active==='wave' || active==='cheer') ? w : 0;
+      motion.seam.w = sleeping?0:blend*(.04+.84*pulse*(.65+.35*Math.sin(time*4.7)**2));
+    }
+    if (rig.lying) {
+      group.position.y = rig.baseY + .0015*Math.sin(time*1.15);
+      return;
+    }
+    faceCentre.quaternion.identity();
+    b.Spine.rotation.set(.011*Math.sin(time*1.7),0,0);
+    b.Chest.rotation.set(0,0,0);
+    b.Head.rotation.set(e?.headNod||0,(rig.gaze||0)+.032*Math.sin(time*.39+angle),e?.headTilt||0);
+    if (rig.seated && ['study','class','journal'].includes(kind)) b.Head.rotation.x+=.085;
+    if (active === 'nod') b.Head.rotation.x+=w*(.075+.105*Math.sin(t*7.2));
+    if (active === 'dance') {
+      b.Spine.rotation.z = .112*w*Math.sin(t*6.6);
+      b.Head.rotation.z += .07*w*Math.sin(t*6.6-.6);
+    }
+    if (active === 'wave' || active === 'cheer') {
+      b.Spine.rotation.z=-.038*w;
+      b.Chest.rotation.y=.066*w;
+      b.Head.rotation.z+=.098*w;
+      b.Head.rotation.x+=.079*w*Math.sin(t*3.3);
+    }
+    b.Hips.position.copy(hip0);
+    model.scene.quaternion.identity();
+    rig.wrists.forEach(wrist=>wrist.quaternion.identity());
+    const stroll = walking && !rig.seated;
+    const phase = time*(rig.activityMotion==='jog'?7.5:5);
+    let floor = Infinity;
+    for (let i=0; i<2; i++) {
+      const k = i?1:-1;
+      if (stroll) {
+        const s = Math.sin(phase)*k, swing = .34*s;
+        const bend = .095+.43*Math.max(0,k*Math.cos(phase))**2;
+        rig.legs[i].rotation.set(-swing-bend,0,0);
+        rig.knees[i].rotation.set(2*bend,0,0);
+        rig.feet[i].rotation.set(swing-bend,0,0);
+        rig.arms[i].rotation.set(.32*s,0,0);
+        rig.elbows[i].rotation.set(-.29+.08*s,0,0);
+        // Plant the supporting foot while its partner clears the floor.
+        const drop = rig.knees[i].position.y*(Math.cos(swing+bend)-1) + rig.knees[i].position.z*Math.sin(swing+bend)
+          + rig.feet[i].position.y*(Math.cos(swing-bend)-1) + rig.feet[i].position.z*Math.sin(swing-bend);
+        floor = Math.min(floor,drop);
+      } else if (rig.seated) {
+        const cinema = kind==='movie', meal = kind==='meal' && !i;
+        rig.arms[i].rotation.set(cinema?-.26:-.87+.025*Math.sin(time*.86+i),0,k*(cinema?-.13:-.27));
+        rig.elbows[i].rotation.set(cinema?-.76:-1-(meal?.22*Math.sin(time*1.3):0),0,-k*.34);
+      } else {
+        rig.legs[i].quaternion.identity();
+        rig.knees[i].quaternion.identity();
+        rig.feet[i].quaternion.identity();
+        const emphasis = i ? (e?.gesture||0) : 0;
+        rig.arms[i].rotation.set(.018*Math.sin(time*.57+angle+i)-emphasis*.19,0,-k*.015);
+        rig.elbows[i].rotation.set(-.042-emphasis*.34,0,0);
+      }
+    }
+    if (stroll) {
+      b.Hips.position.y -= floor;
+      b.Spine.rotation.y = -.054*Math.sin(phase);
+      drape?.('walk',-Math.sin(rig.legs[0].rotation.x),-Math.sin(rig.legs[1].rotation.x));
+    } else if (!rig.seated) drape?.('standing');
+    if (!deferGestures) gesture(time);
+  }
+
+  function dispose() {
+    if (closed) return;
+    closed = true;
+    for (const grip of grips) group.add(grip);
+    displaced.clear();
+    model.scene.removeFromParent();
+    model.dispose();
+  }
+
+  Object.assign(rig, { seated:false, lying:false, talking:false, gaze:0, baseY:0,
+    stand:reset, sit, lie, reach, play, gesture, animate, replace, dress, dispose });
+  attach(instance);
+  world.add(group);
+  return group;
+}
