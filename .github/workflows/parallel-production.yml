@@ -1,0 +1,82 @@
+name: Parallel production
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: parallel-production
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.repository_id == '1440578053' && github.ref == 'refs/heads/main' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERCEL_PROJECT_ID: prj_jWFBSzSxyG2U7BzsvlZjNocRE2Mx
+      VERCEL_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install the Vercel CLI
+        working-directory: ${{ runner.temp }}
+        run: npm install --global vercel@69.5.0
+      - name: Authenticate for this project and main workflow only
+        uses: vercel/authenticate-cli-action@1d60c0e74a487523ecfe0345df7d8045e187d70a # v1.0.0
+        with:
+          team: team_3tkxdpJOl8GtMmdZsqh3wSqT
+          audience: https://github.com/lyuhanm
+      - name: Deploy the current main revision and verify the public site
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          head_sha=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ "$head_sha" != "$GITHUB_SHA" ]]; then
+            echo "A newer main revision superseded this run."
+            exit 0
+          fi
+          version=$(jq -er '.version' package.json)
+          vercel deploy --prod --non-interactive --project "$VERCEL_PROJECT_ID" \
+            --meta "releaseCommit=$GITHUB_SHA" --meta "releaseVersion=$version"
+          site=https://parallel-public-web.vercel.app
+          for attempt in {1..12}; do
+            if curl -fsS --max-time 10 -H 'Cache-Control: no-cache' "$site/api/config" |
+               jq -e --arg version "$version" --arg site "$site" \
+                 '.appVersion == $version and .origin == $site' >/dev/null &&
+               curl -fsS --max-time 10 "$site/" >/dev/null; then
+              echo "Verified $site v$version ($GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Public site did not serve the expected release."
+          exit 1
