@@ -119,7 +119,7 @@ export async function prepare(options,signal,source){
       container.dataset.portrait='strands';
       globalThis.ParallelPixelMap?.rememberOwner?.(source,cached.pixel);
     }else if(current()){
-      upgrade(container,source,options,{abort,replace:model=>replace(0,model,current)},current);
+      upgrade(container,source,options,{abort,checked:true,replace:model=>replace(0,model,current)},current);
     }
     // Only use already-authorized public illustrations for visible participants.
     if(!globalThis.Worker||!globalThis.WebAssembly){

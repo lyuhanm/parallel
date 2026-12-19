@@ -69,3 +69,87 @@ test('privacy settings and quota failures leave local fitting available',async t
   assert.equal(await readTabFit(source),undefined);
   assert.equal(rows.size,0);
 });
+
+// Exercise the device path separately from the private-mode tab fallback.
+// Queue the read callback before transaction completion, as IndexedDB does.
+function deviceStore(t){
+  const rows=new Map(),previous=Object.getOwnPropertyDescriptor(globalThis,'indexedDB');
+  const db={close(){},transaction(){
+    const tx={objectStore:()=>({
+      get(key){
+        const read={result:rows.get(key)};
+        queueMicrotask(()=>read.onsuccess?.());
+        return read;
+      },
+      put(value,key){rows.set(key,value);},
+      delete(key){rows.delete(key);}
+    })};
+    setImmediate(()=>tx.oncomplete?.());
+    return tx;
+  }};
+  Object.defineProperty(globalThis,'indexedDB',{configurable:true,value:{
+    open(){const request={result:db};queueMicrotask(()=>request.onsuccess());return request;}
+  }});
+  t.after(()=>{
+    if(previous)Object.defineProperty(globalThis,'indexedDB',previous);
+    else delete globalThis.indexedDB;
+  });
+  return rows;
+}
+
+test('a single encrypted device fit survives a fresh tab and a year without an app expiry',async t=>{
+  const {rows:tab}=sandbox(t),device=deviceStore(t);
+  await write();
+  assert.equal(tab.size,0);
+  assert.equal(device.size,1);
+  const saved=device.get('current');
+  assert.doesNotMatch(saved,/fixture-only|webp|waves|fadbc6/);
+  const future=Date.now()+365*86400000;
+  t.mock.method(Date,'now',()=>future);
+  clear({restoreOnBoot:true});
+  const ctl=new AbortController();
+  assert.deepEqual(await readyOwner({...source,epoch:57},ctl.signal),model);
+  ctl.abort();
+  await clear();
+  assert.equal(device.size,0);
+  assert.equal(await readTabFit(source),undefined);
+});
+test('device restoration excludes peers, mismatched portraits, corrupted data and late writes',async t=>{
+  sandbox(t);
+  const device=deviceStore(t);
+  await storeTabFit({...source,isOwner:()=>false},model,()=>true);
+  assert.equal(device.size,0);
+  for(const diff of [{uid:'another user'},{image:'data:image/webp;base64,CAUG'}]){
+    await write();
+    assert.equal(await readTabFit({...source,...diff}),undefined);
+    assert.equal(device.size,0);
+  }
+  await write();
+  device.set('current',device.get('current').slice(0,-12)+'1234');
+  assert.equal(await readTabFit(source),undefined);
+  assert.equal(device.size,0);
+  const late=write();
+  await forgetTabFit();
+  await late;
+  assert.equal(device.size,0);
+});
+test('a reset in another tab invalidates old ciphertext even if storage deletion failed',async t=>{
+  const {rows}=sandbox(t);
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  let reset='before';
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:()=>reset}});
+  t.after(()=>{
+    if(previous)Object.defineProperty(globalThis,'localStorage',previous);
+    else delete globalThis.localStorage;
+  });
+  await write();
+  assert.equal(rows.size,1);
+  reset='after';
+  assert.equal(await readTabFit(source),undefined);
+  assert.equal(rows.size,0);
+  const device=deviceStore(t);
+  await write();
+  reset='newer';
+  assert.equal(await readTabFit(source),undefined);
+  assert.equal(device.size,0);
+});

@@ -1,10 +1,64 @@
-// One short-lived, encrypted restore point for this tab. No account id,
-// original illustration, decryption key or other person's model is stored.
-const slot='parallel:tab-fit',schema='portrait-49.1.3',limit=4_200_000,ttl=2*60*60*1000;
+// One encrypted owner model per browser profile. No raw artwork, key, user ID
+// or participant data. The old tab-only format doubles as a storage fallback.
+const slot='parallel:tab-fit',schema='portrait-49.1.3',limit=4_200_000,tabTTL=2*60*60*1000;
 const utf8=new TextEncoder();
-const enabled=s=>s?.uid&&s.isOwner?.()&&globalThis.crypto?.subtle;
-export function forgetTabFit(){
+const resetKey='parallel:fit-reset';
+function marker(){
+  try{return localStorage.getItem(resetKey)||'';}catch{return '';}
+}
+let generation=0,seen=marker(),revokedEpoch;
+export const fitGeneration=()=>generation+':'+marker();
+export const ownerAllowed=()=>revokedEpoch===undefined||revokedEpoch!==globalThis.ParallelAuth?.epoch;
+const enabled=s=>s?.uid&&ownerAllowed()&&s.isOwner?.()&&globalThis.crypto?.subtle;
+
+// A suspended tab can miss sign-out until the browser restores its page.
+function checkReset(){
+  const next=marker();
+  if(seen===next)return;
+  seen=next;
+  generation++;
+  removeTab();
+  const auth=globalThis.ParallelAuth;
+  if(!auth?.user?.id)return;
+  revokedEpoch=auth.epoch;
+  globalThis.ParallelScene?.reset?.({restoreOnBoot:true});
+  globalThis.ParallelWardrobePreview?.reset?.({restoreOnBoot:true});
+  auth.sync?.().catch(()=>{});
+}
+globalThis.addEventListener?.('storage',event=>{if(event.key===resetKey||event.key===null)checkReset();});
+globalThis.addEventListener?.('pageshow',checkReset);
+function removeTab(){
   try{sessionStorage.removeItem(slot);}catch{/* Storage denied. */}
+}
+
+// Keep transactions short. Compression and cryptography run outside IDB.
+// A blocked or unresponsive store must never hold up the fallback renderer.
+function device(mode,action){
+  return new Promise((resolve,reject)=>{
+    const open=indexedDB.open('parallel-owner-fit',1);
+    let tx,expired=false;
+    const fail=()=>{clearTimeout(timer);reject(Error('Model storage unavailable'));};
+    const timer=setTimeout(()=>{expired=true;try{tx?.abort();}catch{}fail();},1500);
+    open.onupgradeneeded=()=>open.result.createObjectStore('models');
+    open.onerror=fail;
+    open.onsuccess=()=>{
+      const db=open.result;
+      try{
+        if(expired)return;
+        tx=db.transaction('models',mode);
+        tx.onabort=fail;
+        const request=action(tx.objectStore('models'));
+        tx.oncomplete=()=>{clearTimeout(timer);resolve(request?.result);};
+      }catch{fail();}
+      finally{db.close();}
+    };
+  });
+}
+export async function forgetTabFit(){
+  generation++;
+  removeTab();
+  try{localStorage.setItem(resetKey,crypto.randomUUID());seen=marker();}catch{}
+  try{await device('readwrite',store=>store.delete('current'));}catch{}
 }
 function encode(bytes){
   if(bytes.toBase64)return bytes.toBase64();
@@ -32,41 +86,74 @@ function valid({glb,face}){
   return header.getUint32(0,true)===0x46546c67&&header.getUint32(8,true)===glb.byteLength&&
     Number.isFinite(face?.eye)&&Number.isFinite(face.gap)&&face.gap>0;
 }
+async function save(record,current){
+  if(record.length>=limit||!current())return;
+  try{
+    await device('readwrite',store=>current()?store.put(record,'current'):undefined);
+    if(current())removeTab();
+  }catch{
+    if(current())sessionStorage.setItem(slot,record);
+  }
+}
 export async function storeTabFit(s,model,current){
   try{
     if(!enabled(s)||!current()||!valid(model))return;
+    const revision=fitGeneration();
+    const live=()=>current()&&enabled(s)&&revision===fitGeneration();
     const {glb,face,skin,pixel}=model;
-    const header=utf8.encode(JSON.stringify({time:Date.now(),face,skin,pixel})+'\n');
+    const header=utf8.encode(JSON.stringify({time:Date.now(),reset:marker(),face,skin,pixel})+'\n');
     const data=await new Blob([header,glb]).arrayBuffer();
     const zipped=!!(globalThis.CompressionStream&&globalThis.DecompressionStream);
     const body=zipped?await transform(data,new CompressionStream('gzip')):data;
-    if(!current()||!enabled(s))return;
+    if(!live())return;
     const iv=crypto.getRandomValues(new Uint8Array(12));
     const bytes=await crypto.subtle.encrypt({name:'AES-GCM',iv},await keyFor(s),body);
-    if(!current()||!enabled(s))return;
-    const record=(zipped?'z':'b')+encode(iv)+encode(new Uint8Array(bytes));
-    if(record.length<limit)sessionStorage.setItem(slot,record);
+    await save((zipped?'z':'b')+encode(iv)+encode(new Uint8Array(bytes)),live);
   }catch{/* Full or disabled storage never prevents rendering. */}
 }
-// No promise on a miss. Cold loads can start fitting immediately.
-export function readTabFit(s){
+async function unpack(s,record,tab){
+  if(typeof record!=='string'||record.length>limit||!['z','b'].includes(record[0]))throw Error();
+  const iv=decode(record.slice(1,17));
+  let bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv},await keyFor(s),decode(record.slice(17)));
+  if(record[0]==='z')bytes=await transform(bytes,new DecompressionStream('gzip'));
+  const split=new Uint8Array(bytes).indexOf(10);
+  if(split<1||split>65536)throw Error();
+  const {time,reset='',face,skin,pixel}=JSON.parse(new TextDecoder().decode(bytes.slice(0,split)));
+  const model={face,skin,pixel,glb:bytes.slice(split+1)};
+  if(reset!==marker()||!valid(model)||!Number.isFinite(time))throw Error();
+  if(tab&&(Date.now()<time||Date.now()-time>=tabTTL))throw Error();
+  return model;
+}
+async function restore(s){
+  const revision=fitGeneration();
+  const live=()=>enabled(s)&&revision===fitGeneration();
+  let record;
+  try{record=await device('readonly',store=>store.get('current'));}catch{}
+  const tab=record===undefined;
+  if(tab)record=sessionStorage.getItem(slot);
+  if(!record||!live())return;
   try{
-    if(!enabled(s))return;
-    const record=sessionStorage.getItem(slot);
-    if(!record)return;
-    return (async()=>{
-      if(record.length>limit||!['z','b'].includes(record[0]))throw Error();
-      const iv=decode(record.slice(1,17));
-      let bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv},await keyFor(s),decode(record.slice(17)));
-      if(record[0]==='z')bytes=await transform(bytes,new DecompressionStream('gzip'));
-      const split=new Uint8Array(bytes).indexOf(10);
-      if(split<1||split>65536)throw Error();
-      const {time,face,skin,pixel}=JSON.parse(new TextDecoder().decode(bytes.slice(0,split)));
-      const model={face,skin,pixel,glb:bytes.slice(split+1)};
-      if(!valid(model)||!Number.isFinite(time)||Date.now()<time||Date.now()-time>=ttl)throw Error();
-      if(enabled(s)&&sessionStorage.getItem(slot)===record)return model;
-    })().catch(()=>{
-      try{if(sessionStorage.getItem(slot)===record)forgetTabFit();}catch{}
-    });
-  }catch{}
+    const model=await unpack(s,record,tab);
+    if(!live())return;
+    if(tab){
+      if(sessionStorage.getItem(slot)!==record)return;
+      // Migrate a still-valid record from an older release, if possible.
+      void save(record,live).catch(()=>{});
+    }
+    return model;
+  }catch{
+    if(!live())return;
+    if(tab){
+      if(sessionStorage.getItem(slot)===record)removeTab();
+    }else{
+      // Another tab may already have written a new fit while we decrypted.
+      await device('readwrite',store=>{
+        const read=store.get('current');
+        read.onsuccess=()=>{if(read.result===record&&live())store.delete('current');};
+      });
+    }
+  }
+}
+export function readTabFit(s){
+  if(enabled(s))return restore(s).catch(()=>undefined);
 }

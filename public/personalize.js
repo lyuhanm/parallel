@@ -54,6 +54,7 @@ async function generateAvatar(){
   captureProfile();avatarBusy=true;const epoch=window.ParallelAuth?.epoch,photo=pendingPhoto.data,outfit=state.profile.outfit;render('avatar');
   try{const job=await api('/api/avatar',{photo,outfit,consent:true,requestId:crypto.randomUUID()});if(epoch!==window.ParallelAuth?.epoch)return;toast('正在生成统一画风的分身，请保持页面打开。');const result=await awaitJob(job);if(epoch!==window.ParallelAuth?.epoch)return;
     if(result.source!=='openai-image-edit'||!result.image?.startsWith('data:image/webp;base64,'))throw Error('服务未返回可确认的动漫头像。');
+    if(state.profile.animeAvatar!==result.image)window.ParallelWardrobePreview?.reset?.();
     state.profile.animeAvatar=result.image;state.profile.avatarMeta={id:result.avatarId,model:result.model,styleVersion:result.styleVersion,appearance:result.appearance};state.profile.photo=null;save();toast('你的动漫分身已生成，地图和故事头像已更新。');
   }catch(e){toast(e.message);}finally{avatarBusy=false;await refreshBackend();render('avatar');}
 }
@@ -88,6 +89,7 @@ async function restoreGeneratedAvatar(){
     const result=await api('/api/avatar/current');
     if(!current()||previous!==state.profile.animeAvatar||version!==state.profile.avatarMeta?.id)return;
     if(!imageOK(result?.image))return;
+    if(previous&&previous!==result.image)window.ParallelWardrobePreview?.reset?.();
     state.profile.animeAvatar=result.image;
     state.profile.avatarMeta={id:result.avatarId,model:result.model,styleVersion:result.styleVersion,appearance:result.appearance};
     save();render(currentView);

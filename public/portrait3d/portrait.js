@@ -1,6 +1,6 @@
-import {readTabFit,storeTabFit,forgetTabFit} from './tab-fit.js';
+import {readTabFit,storeTabFit,forgetTabFit,fitGeneration,ownerAllowed} from './tab-fit.js';
 // Only one identity and illustration can occupy this page's in-memory cache.
-// Never store generated models or user artwork in the service worker/IndexedDB.
+// Only the encrypted owner result may outlive this page.
 let active;
 const abortError=()=>new DOMException('Preview closed','AbortError');
 
@@ -72,8 +72,8 @@ function runWorker(bytes,signal,onStage) {
 }
 
 export function clear({restoreOnBoot=false}={}){
-  if(!restoreOnBoot)forgetTabFit();
   discard();
+  if(!restoreOnBoot)return forgetTabFit();
 }
 function discard(){
   const job=active;
@@ -86,7 +86,7 @@ function discard(){
 }
 
 function reuse({uid,epoch,image}) {
-  return active && active.uid===uid && active.epoch===epoch && active.image===image;
+  return active && active.revision===fitGeneration() && active.uid===uid && active.epoch===epoch && active.image===image;
 }
 
 function acquire(source,listener,signal,restored) {
@@ -94,7 +94,7 @@ function acquire(source,listener,signal,restored) {
   if(!reuse(source)){
     discard();
     const bytes=restored?null:sourceBytes(source.image);
-    const job={uid:source.uid,epoch:source.epoch,image:source.image,
+    const job={uid:source.uid,epoch:source.epoch,image:source.image,revision:fitGeneration(),
       controller:new AbortController(),listeners:new Set(),fitting:false};
     active=job;
     const fit=()=>{
@@ -103,11 +103,12 @@ function acquire(source,listener,signal,restored) {
         job.fitting=true;
         for(const f of job.listeners)f();
       }).then(model=>{
-        void storeTabFit(source,model,()=>active===job&&!job.controller.signal.aborted);
+        void storeTabFit(source,model,()=>active===job&&job.revision===fitGeneration());
         return model;
       });
     };
-    const saved=restored||readTabFit(source);
+    // null means the first-frame probe already missed.
+    const saved=restored===undefined?readTabFit(source):restored;
     job.promise=(saved?Promise.resolve(saved).then(model=>model||fit()):fit())
       .then(model=>{job.ready=true;job.fitting=false;return model;}).catch(error=>{
         if(active===job)discard();
@@ -120,10 +121,10 @@ function acquire(source,listener,signal,restored) {
   if(job.fitting&&!job.ready)listener();
   const detach=()=>{
     job.listeners.delete(listener);
-    // Coalesce back-to-back form input and page/modal remounts.
+    // Finish an in-flight owner fit even when the user briefly switches views.
     if(active===job && !job.listeners.size)job.timeout=setTimeout(()=>{
       if(active===job&&!job.listeners.size)discard();
-    },job.ready?300_000:1000);
+    },300_000);
   };
   signal.addEventListener('abort',detach,{once:true});
   return job.promise;
@@ -132,17 +133,40 @@ function acquire(source,listener,signal,restored) {
 // Reopen a warm scene with the right model in the first frame. Never wait
 // for a cold worker here, so the detailed catalogue fallback remains usable.
 export async function readyOwner(source,signal){
-  if(!source?.isOwner?.()||signal.aborted)return;
+  if(!ownerAllowed()||!source?.isOwner?.()||signal.aborted)return;
   if(reuse(source))return active.ready?acquire(source,()=>{},signal):undefined;
+  if(active)discard();
+  const revision=fitGeneration();
   const saved=await readTabFit(source);
-  if(!saved||!source.isOwner()||signal.aborted)return;
+  if(!saved||!source.isOwner()||signal.aborted||revision!==fitGeneration())return;
   return acquire(source,()=>{},signal,saved);
+}
+
+// A warm wardrobe mounts directly into an empty stage. A cold one swaps
+// the already usable catalogue scene only after the new renderer is ready.
+export async function showWardrobe(node,model,source,options,record,current){
+  const {signal}=record.abort;
+  const label=(zh,en)=>options.language==='en'?en:zh;
+  const viewer=await import('./viewer.js');
+  if(!current())return;
+  const canvas=document.createElement('canvas');
+  canvas.tabIndex=0;
+  canvas.setAttribute('aria-label',label('3D 分身，左右拖动或按方向键旋转','3D avatar. Drag or use the arrow keys to rotate.'));
+  const next=await viewer.mount(canvas,{...model,wardrobe:options.wardrobe,mode:record.mode,signal});
+  if(!current()){next.dispose();return;}
+  next.camera(record.mode);
+  record.handle?.dispose();
+  record.handle=next;
+  record.detailed=true;
+  node.replaceChildren(canvas);
+  node.dataset.model=node.dataset.portrait='strands';
+  globalThis.ParallelPixelMap?.rememberOwner?.(source,model.pixel);
 }
 
 // Show the detailed stock cast until the personalized model has loaded.
 export function upgrade(node,source,options,record,current) {
   const {signal}=record.abort;
-  if(!current()||!globalThis.Worker||!globalThis.WebAssembly)return;
+  if(!current()||!ownerAllowed()||!globalThis.Worker||!globalThis.WebAssembly)return;
   const en=options.language==='en';
   const label=(zh,english)=>en?english:zh;
   const prompt=document.createElement('button');
@@ -150,21 +174,18 @@ export function upgrade(node,source,options,record,current) {
   prompt.className='portrait-fit';
   prompt.setAttribute('data-locale-fixed','');
   prompt.setAttribute('aria-live','polite');
-  // Hide short cache reads and background refreshes. A real error still
-  // offers a retry, even if it occurs before the progress notice appears.
+  // The current character stays interactive. Only a failed fit needs a button.
   prompt.hidden=true;
   node.append(prompt);
-  let delay;
-  signal.addEventListener('abort',()=>clearTimeout(delay),{once:true});
   async function start() {
-    if(!current()||prompt.disabled)return;
+    if(!current()||!ownerAllowed()||prompt.disabled)return;
     prompt.disabled=true;
-    delay=setTimeout(()=>{if(current())prompt.hidden=false;},850);
+    prompt.hidden=true;
     prompt.textContent=label('正在准备精细 3D…','Preparing detailed 3D…');
     try{
       const model=await acquire(source,()=>{
         if(current())prompt.textContent=label('正在加载 3D 形象…','Fitting your 3D avatar…');
-      },signal);
+      },signal,record.checked?null:undefined);
       if(!current())return;
       if(record.replace){
         await record.replace(model);
@@ -174,25 +195,12 @@ export function upgrade(node,source,options,record,current) {
         }
         return;
       }
-      const viewer=await import('./viewer.js');
-      if(!current())return;
-      const canvas=document.createElement('canvas');
-      canvas.tabIndex=0;
-      canvas.setAttribute('aria-label',label('3D 分身，左右拖动或按方向键旋转','3D avatar. Drag or use the arrow keys to rotate.'));
-      const next=await viewer.mount(canvas,{...model,wardrobe:options.wardrobe,mode:record.mode,signal});
-      if(!current()){next.dispose();return;}
-      next.camera(record.mode);
-      record.handle.dispose();
-      record.handle=next;
-      record.detailed=true;
-      node.replaceChildren(canvas);
-      node.dataset.portrait='strands';
-      globalThis.ParallelPixelMap?.rememberOwner?.(source,model.pixel);
+      await showWardrobe(node,model,source,options,record,current);
     }catch(error){
       if(!current()||error.name==='AbortError')return;
       prompt.disabled=false;prompt.hidden=false;
       prompt.textContent=label('重新加载 3D 形象','Retry 3D avatar');
-    }finally{clearTimeout(delay);}
+    }
   }
   prompt.onclick=start;
   start();

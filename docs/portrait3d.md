@@ -17,13 +17,18 @@ A device without WebGL shows an activity illustration.
   Python with Pyodide and transfers a GLB to the renderer. Geometry and the
   original image stay on device during fitting. No AI or migration is required.
   Existing 2D generation and outfit-saving permissions and costs still apply.
-- The owner has a five-minute in-memory model cache after the last view
-  closes. A single encrypted tab-session record can also restore the model
-  on reload for up to two hours. Its decryption requires the same signed-in
-  account and original illustration, both validated again by the app.
-  The record holds no raw image, key or account ID. It is discarded on
-  sign-out, account change, mismatch or invalid data. Storage failures fall
-  back to local fitting. No participant model is put into tab storage.
+- A signed-in owner can reopen the same 3D model directly, including in
+  the wardrobe. The last model stays in memory for five minutes after the
+  last view closes. IndexedDB stores a single encrypted owner model with
+  no application expiry. Decryption requires the same signed-in account and
+  exact current illustration. No raw image, decryption key, account ID or
+  participant model is saved in this record. Changing the portrait, signing
+  out, switching accounts or deleting the account clears the local model.
+  If IndexedDB is unavailable the encrypted tab fallback lasts up to two
+  hours. A valid old tab record can migrate to IndexedDB. Browser eviction,
+  clearing site data, a new device or an incompatible model update may
+  require fitting again. Neither storage nor fitting is needed to use
+  the detailed catalogue rig.
   Participant fitting uses only visible, same-origin
   community portrait routes with matching IDs and existing server checks.
   It never reuses another participant's model in a later scene. Jobs are

@@ -14,11 +14,16 @@
   record.mode=mode;sync(node,record);record.handle?.camera(mode);return true;
  }
  function select(button){return camera(button.closest('[data-wardrobe-stage]')?.querySelector('.v9-outfit-preview'),button.dataset.mode);}
- let enhancer;
+ let enhancer,resetting;
  const owners=new Set();
- function reset(){
+ function reset({restoreOnBoot=false}={}){
   for(const node of owners)dispose(node);
-  enhancer?.clear();
+  if(restoreOnBoot)return enhancer?.clear({restoreOnBoot});
+  // Signing out can precede the first view of the wardrobe or any 3D scene.
+  if(resetting)return resetting;
+  resetting=(enhancer?enhancer.clear():import('./portrait3d/portrait.js').then(module=>module.clear()))
+    .catch(()=>{}).finally(()=>{resetting=undefined;});
+  return resetting;
  }
  async function mount(node,options,mode,portrait){
   if(!node?.isConnected||node.closest('[hidden]'))return;
@@ -34,16 +39,32 @@
   if(portrait)owners.add(node);
   const record={portrait,mode:modes.has(mode)?mode:previous?.mode||'full',abort:new AbortController()};records.set(node,record);
   node.dataset.previewState='loading';node.setAttribute('aria-busy','true');sync(node,record);
+  const {signal}=record.abort;
+  const current=()=>!signal.aborted&&records.get(node)===record&&node.isConnected&&
+    !node.closest('[hidden]')&&(!portrait||portrait.isOwner());
+  const ready=()=>{node.dataset.previewState='ready';node.setAttribute('aria-busy','false');};
   try{
-   const handle=await root.ParallelScene.mount(node,{...options,signal:record.abort.signal});
-   if(record.abort.signal.aborted||records.get(node)!==record||!node.isConnected||node.closest('[hidden]')){handle.dispose();return;}
-   record.handle=handle;handle.camera(record.mode);node.dataset.previewState='ready';node.setAttribute('aria-busy','false');
-   if(portrait&&node.querySelector('canvas')){
-    const current=()=>!record.abort.signal.aborted&&records.get(node)===record&&node.isConnected&&
-      !node.closest('[hidden]')&&portrait.isOwner();
-    import('./portrait3d/portrait.js').then(module=>{
-     if(current()){enhancer=module;module.upgrade(node,portrait,options,record,current);}
-    }).catch(()=>{}); // The basic scene remains available if the optional chunk is missing.
+   if(portrait&&current()){
+    try{
+     if(resetting)await resetting;
+     enhancer=await import('./portrait3d/portrait.js');
+     if(!current())return;
+     const model=await enhancer.readyOwner(portrait,signal);
+     record.checked=true;
+     if(!current())return;
+     if(model){
+      await enhancer.showWardrobe(node,model,portrait,options,record,current);
+      if(current())ready();
+      return;
+     }
+    }catch{/* An unavailable viewer must leave the catalogue usable. */}
+   }
+   if(!current())return;
+   const handle=await root.ParallelScene.mount(node,{...options,signal});
+   if(!current()){handle.dispose();return;}
+   record.handle=handle;handle.camera(record.mode);ready();
+   if(portrait&&enhancer&&node.querySelector('canvas')){
+    enhancer.upgrade(node,portrait,options,record,current);
    }
   }catch(error){
    if(records.get(node)===record&&!record.abort.signal.aborted){node.dataset.previewState='error';node.setAttribute('aria-busy','false');throw error;}

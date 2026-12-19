@@ -26,3 +26,54 @@ test('closing or replacing a modal while the renderer loads cancels it and relea
 test('an independently reopened modal has its own full-body camera, while the page retains its choice',async()=>{
  const page=stage(),first=stage(),second=stage(),c=controls(async()=>handle());await c.mount(page.node,{});c.select(page.buttons[4]);await c.mount(first.node,{});c.select(first.buttons[0]);c.disposeWithin(first);await c.mount(second.node,{});assert.equal(second.node.dataset.previewCamera,'full');assert.equal(page.node.dataset.previewCamera,'shoes');
 });
+
+function wardrobeWithPortrait(module){
+ const counts={stock:0};
+ const context={AbortController,module,ParallelScene:{mount(){counts.stock++;return handle();}}};
+ vm.runInNewContext(code.replaceAll("import('./portrait3d/portrait.js')",'Promise.resolve(module)'),context);
+ return {wardrobe:context.ParallelWardrobePreview,counts};
+}
+const portrait={uid:'owner',epoch:4,image:'fixture',isOwner:()=>true};
+test('a cached wardrobe renders the owner directly and uses the latest camera',async()=>{
+ const s=stage(),model={},shown=[];
+ let finish;
+ const {wardrobe,counts}=wardrobeWithPortrait({
+  readyOwner:()=>new Promise(resolve=>finish=resolve),
+  showWardrobe(node,fit,owner,options,record,current){
+   shown.push([node,fit,owner,record.mode,current()]);
+  }
+ });
+ const loading=wardrobe.mount(s.node,{},'face',portrait);
+ await new Promise(resolve=>setImmediate(resolve));
+ wardrobe.select(s.buttons[4]);finish(model);
+ await loading;
+ assert.deepEqual(shown,[[s.node,model,portrait,'shoes',true]]);
+ assert.equal(counts.stock,0);
+ assert.equal(s.node.attributes['aria-busy'],'false');
+});
+test('a late cache read cannot mount a wardrobe after the account switches',async()=>{
+ const s=stage(),shown=[],resets=[];
+ let finish;
+ const {wardrobe,counts}=wardrobeWithPortrait({
+  readyOwner:()=>new Promise(resolve=>finish=resolve),
+  showWardrobe(){shown.push(true);},
+  async clear(options){resets.push(options?.restoreOnBoot);}
+ });
+ const loading=wardrobe.mount(s.node,{},'full',portrait);
+ await new Promise(resolve=>setImmediate(resolve));
+ await wardrobe.reset();
+ finish({});
+ await loading;
+ assert.deepEqual(resets,[undefined]);
+ assert.equal(shown.length,0);
+ assert.equal(counts.stock,0);
+ assert.equal(s.node.dataset.previewState,'disposed');
+});
+test('signed-in boot preserves the device fit, logout clears it before a wardrobe is ever opened',async()=>{
+ let cleared=0;
+ const {wardrobe}=wardrobeWithPortrait({async clear(){cleared++;}});
+ await wardrobe.reset({restoreOnBoot:true});
+ assert.equal(cleared,0);
+ await wardrobe.reset();
+ assert.equal(cleared,1);
+});
