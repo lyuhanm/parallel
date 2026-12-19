@@ -13,7 +13,7 @@ A device without WebGL shows an activity illustration.
   account or the authorized peer endpoint. Viewing a person never calls
   image generation. Only visitors and labelled sample walkers use SVG art.
 - The signed-in owner's current square illustration is fitted in a dedicated
-  browser worker. New illustrations enter the same path. The worker runs
+  browser worker if no saved model is available. The worker runs
   Python with Pyodide and transfers a GLB to the renderer. Geometry and the
   original image stay on device during fitting. No AI or migration is required.
   Existing 2D generation and outfit-saving permissions and costs still apply.
@@ -29,10 +29,21 @@ A device without WebGL shows an activity illustration.
   clearing site data, a new device or an incompatible model update may
   require fitting again. Neither storage nor fitting is needed to use
   the detailed catalogue rig.
-  Participant fitting uses only visible, same-origin
-  community portrait routes with matching IDs and existing server checks.
-  It never reuses another participant's model in a later scene. Jobs are
-  serialized. Switching accounts disposes renderers and pending jobs.
+  With separate cloud permission, a device with no cached model can load
+  the owner's current fit. Participants try the authenticated model route
+  before local fitting. Their models live only for the current view on
+  the viewing device. Switching accounts cancels pending requests.
+- Cloud sharing defaults to off. The owner can enable it under Account,
+  privacy & safety and revoke it there. Initial imports require a documented
+  separate grant and an exact current illustration match. The private store
+  contains compressed geometry and render parameters under random keys.
+  Postgres keeps the grant and the hashes of the picture and object. Owner
+  uploads require a matching session and current illustration. Only the
+  first structurally valid model for that image can be stored. Validation
+  does not establish visual resemblance. Public URLs are never returned.
+  Every peer read checks the same visibility rules as the 2D avatar.
+  Revocation, a new illustration or account deletion detaches the object
+  transactionally. Failed object removals remain queued for cleanup.
 - Matching runs automatically on supported phones and desktops, including
   cellular and data-saving connections. It runs on demand for the open 3D
   scene, never for the entire map. A map detail card displays the same
@@ -70,6 +81,18 @@ A device without WebGL shows an activity illustration.
   The plan can animate the guest world. For a signed-in account the server
   remains authoritative for activity, presence, messages and shared events.
   The planner does not post or make commitments for anyone.
+
+## Cloud model deployment
+
+For an existing database apply the additive SQL exported by
+`lib/portrait-schema.mjs` before enabling storage. New databases provision
+it when the store is configured. The production action uses only runtime
+variables from the Production environment. PARALLEL_AVATAR_BUCKET names
+the private bucket and PARALLEL_AVATAR_STORE is a secret containing
+base64-encoded JSON with the Neon endpoint, region, accessKeyId and
+secretAccessKey. Only branch storage read/write scopes are needed.
+Never put these values, migration manifests or real avatars in the repo.
+Without the store the app keeps rendering locally.
 
 ## Verification and deployment
 

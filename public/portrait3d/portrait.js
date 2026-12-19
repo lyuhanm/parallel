@@ -1,6 +1,6 @@
 import {readTabFit,storeTabFit,forgetTabFit,fitGeneration,ownerAllowed} from './tab-fit.js';
 // Only one identity and illustration can occupy this page's in-memory cache.
-// Only the encrypted owner result may outlive this page.
+// Local storage remains owner-only. Cloud transfer requires opt-in.
 let active;
 const abortError=()=>new DOMException('Preview closed','AbortError');
 
@@ -89,6 +89,41 @@ function reuse({uid,epoch,image}) {
   return active && active.revision===fitGeneration() && active.uid===uid && active.epoch===epoch && active.image===image;
 }
 
+function cloudAllowed(source){
+  const status=source.cloud?.();
+  return status?.cloud3dAvailable===true&&status.cloud3d===true&&ownerAllowed()&&source.isOwner();
+}
+function canSync(source,job){
+  return active===job&&job.revision===fitGeneration()&&!job.controller.signal.aborted&&cloudAllowed(source);
+}
+function syncOwner(source,job,model){
+  if(!canSync(source,job)||job.uploading||job.synced)return;
+  if(job.probed?!job.missing:source.cloud()?.cloud3dReady)return;
+  job.uploading=true;
+  // A failed upload cannot delay rendering or invalidate the local model.
+  import('./cloud-fit.js').then(async cloud=>{
+    if(!canSync(source,job))return;
+    const path=job.path||await cloud.modelPath(sourceBytes(source.image));
+    job.synced=await cloud.upload(path,source,job.controller.signal,()=>canSync(source,job),model);
+  }).catch(()=>{}).finally(()=>{job.uploading=false;});
+}
+async function cloudOrFit(source,job,bytes,fit){
+  job.probed=true;
+  try{
+    const cloud=await import('./cloud-fit.js');
+    job.path=await cloud.modelPath(bytes);
+    const model=await cloud.download(job.path,source,job.controller.signal,()=>canSync(source,job));
+    job.missing=model===null;
+    if(model&&canSync(source,job)){
+      job.synced=true;
+      void storeTabFit(source,model,()=>canSync(source,job));
+      return model;
+    }
+  }catch{/* A cloud miss leaves on-device fitting available. */}
+  if(!source.isOwner()||!ownerAllowed()||job.revision!==fitGeneration())throw abortError();
+  return fit();
+}
+
 function acquire(source,listener,signal,restored) {
   if(signal.aborted)throw abortError();
   if(!reuse(source)){
@@ -97,7 +132,7 @@ function acquire(source,listener,signal,restored) {
     const job={uid:source.uid,epoch:source.epoch,image:source.image,revision:fitGeneration(),
       controller:new AbortController(),listeners:new Set(),fitting:false};
     active=job;
-    const fit=()=>{
+    const localFit=()=>{
       job.controller.signal.throwIfAborted();
       return request(bytes,job.controller.signal,()=>{
         job.fitting=true;
@@ -107,6 +142,7 @@ function acquire(source,listener,signal,restored) {
         return model;
       });
     };
+    const fit=()=>cloudAllowed(source)?cloudOrFit(source,job,bytes,localFit):localFit();
     // null means the first-frame probe already missed.
     const saved=restored===undefined?readTabFit(source):restored;
     job.promise=(saved?Promise.resolve(saved).then(model=>model||fit()):fit())
@@ -127,7 +163,7 @@ function acquire(source,listener,signal,restored) {
     },300_000);
   };
   signal.addEventListener('abort',detach,{once:true});
-  return job.promise;
+  return job.promise.then(model=>{syncOwner(source,job,model);return model;});
 }
 
 // Reopen a warm scene with the right model in the first frame. Never wait
@@ -166,7 +202,7 @@ export async function showWardrobe(node,model,source,options,record,current){
 // Show the detailed stock cast until the personalized model has loaded.
 export function upgrade(node,source,options,record,current) {
   const {signal}=record.abort;
-  if(!current()||!ownerAllowed()||!globalThis.Worker||!globalThis.WebAssembly)return;
+  if(!current()||!ownerAllowed()||(!cloudAllowed(source)&&(!globalThis.Worker||!globalThis.WebAssembly)))return;
   const en=options.language==='en';
   const label=(zh,english)=>en?english:zh;
   const prompt=document.createElement('button');
@@ -208,12 +244,17 @@ export function upgrade(node,source,options,record,current) {
 
 // Fetch once per open card. Only the current session may use the artwork.
 // Bind the optional shared result to its exact owner and version.
-export async function participantArt(person,signal,current){
+function participantPath(person,signal,current){
   const url=person?.image;
   if(signal.aborted||!current()||!person?.id||typeof url!=='string'||
     url.split('/').some(part=>part==='.'||part==='..')||
     !url.startsWith('/api/community/portrait/'+encodeURIComponent(person.id)+'/')||
     !/^\/api\/community\/portrait\/[a-z0-9_-]+\/[a-z0-9._-]+(?:%23[a-f0-9]{6})?$/i.test(url))return;
+  return url;
+}
+export async function participantArt(person,signal,current){
+  const url=participantPath(person,signal,current);
+  if(!url)return;
   const res=await fetch(url,{cache:'no-store',credentials:'same-origin',redirect:'error',signal});
   if(signal.aborted||!res.ok||!current()||!/^image\/(webp|jpeg|png)\b/i.test(res.headers.get('Content-Type')||'')||
     Number(res.headers.get('Content-Length'))>1500000)return;
@@ -223,6 +264,21 @@ export async function participantArt(person,signal,current){
 }
 
 export async function fitParticipant(person,signal,current,shared){
+  const url=participantPath(person,signal,current);
+  if(!url)return;
+  const session=globalThis.ParallelV9?.cloudSession?.();
+  if(session){
+    const valid=()=>{
+      const now=globalThis.ParallelV9?.cloudSession?.();
+      return !signal.aborted&&current()&&now?.uid===session.uid&&now.epoch===session.epoch&&person.image===url;
+    };
+    try{
+      const cloud=await import('./cloud-fit.js');
+      const model=await cloud.download(url.replace('/portrait/','/model/'),session,signal,valid);
+      if(model&&valid())return model;
+    }catch{/* The regular portrait route enforces its own visibility check. */}
+    if(!valid())return;
+  }
   const art=await (shared||participantArt(person,signal,current));
   if(!art||signal.aborted||!current()||art.id!==person?.id||art.url!==person.image)return;
   const bytes=new Uint8Array(await art.blob.arrayBuffer());

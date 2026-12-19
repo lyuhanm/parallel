@@ -29,6 +29,7 @@ jobs:
       - run: pnpm test
 
   publish:
+    environment: Production
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -56,6 +57,9 @@ jobs:
           audience: https://github.com/lyuhanm
       - name: Deploy the current main revision and verify the public site
         shell: bash
+        env:
+          PARALLEL_AVATAR_STORE: ${{ secrets.PARALLEL_AVATAR_STORE }}
+          PARALLEL_AVATAR_BUCKET: ${{ secrets.PARALLEL_AVATAR_BUCKET }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -65,13 +69,16 @@ jobs:
             exit 0
           fi
           version=$(jq -er '.version' package.json)
+          test -n "$PARALLEL_AVATAR_STORE" && test -n "$PARALLEL_AVATAR_BUCKET" || exit 1
           vercel deploy --prod --non-interactive --project "$VERCEL_PROJECT_ID" \
+            --env "PARALLEL_AVATAR_STORE=$PARALLEL_AVATAR_STORE" \
+            --env "PARALLEL_AVATAR_BUCKET=$PARALLEL_AVATAR_BUCKET" \
             --meta "releaseCommit=$GITHUB_SHA" --meta "releaseVersion=$version"
           site=https://parallel-public-web.vercel.app
           for attempt in {1..12}; do
             if curl -fsS --max-time 10 -H 'Cache-Control: no-cache' "$site/api/config" |
                jq -e --arg version "$version" --arg site "$site" \
-                 '.appVersion == $version and .origin == $site' >/dev/null &&
+                 '.appVersion == $version and .origin == $site and .avatarCloudAvailable == true' >/dev/null &&
                curl -fsS --max-time 10 "$site/" >/dev/null; then
               echo "Verified $site v$version ($GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"
               exit 0

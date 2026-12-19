@@ -36,10 +36,12 @@ import {prepareDeletion,abortDeletion,purgeAccount} from '../lib/deletion.mjs';
 import {friendList,friendRequests,friendProfile,visitFriend} from '../lib/friends.mjs';
 import {setAutonomy,autonomyState} from '../lib/autonomy.mjs';
 import {mergeAutonomyProfile,autonomyPreferenceAction,AUTONOMY_DEFAULTS_MIGRATION,AUTONOMY_PREFERENCES_VERSION} from '../lib/autonomy-preferences.mjs';
+import {portraitStore} from '../lib/portrait-store.mjs';
+import {installPortraitRoutes} from '../lib/portrait-service.mjs';
 const app=express();
 app.disable('x-powered-by');app.use(express.json({limit:'650kb'}));
 app.use('/api',(req,res,next)=>{res.set('Cache-Control','private, no-store');res.set('X-Content-Type-Options','nosniff');next();});
-app.get('/api/config',(_req,res)=>res.json({authAvailable:!!process.env.NEON_AUTH_BASE_URL,version:ENGINE_VERSION,appVersion:APP_VERSION,origin:ORIGIN}));
+app.get('/api/config',(_req,res)=>res.json({avatarCloudAvailable:!!portraitStore(),authAvailable:!!process.env.NEON_AUTH_BASE_URL,version:ENGINE_VERSION,appVersion:APP_VERSION,origin:ORIGIN}));
 app.all('/api/auth/{*path}',proxyAuth);
 app.get('/api/health',async(_req,res)=>{
   await initialize();await ensureWorldScheduler();await notificationState('__parallel_notification_health__');await replyStatus('__parallel_reply_health__','__nonexistent__');const defaults=(await database().query('SELECT 1 FROM parallel_meta WHERE key=$1 AND value=$2',[AUTONOMY_DEFAULTS_MIGRATION,'applied'])).rowCount===1,b=await budget();res.json({ok:true,notificationQueryHealthy:true,replyQueueHealthy:true,autonomyDefaultsApplied:defaults,autonomyPreferencesVersion:AUTONOMY_PREFERENCES_VERSION,version:ENGINE_VERSION,appVersion:APP_VERSION,database:true,auth:!!process.env.NEON_AUTH_BASE_URL&&!!process.env.NEON_AUTH_COOKIE_SECRET,aiConfigured:!!process.env.OPENAI_API_KEY,workflowConfigured:!!process.env.VERCEL_DEPLOYMENT_ID,budget:b});
@@ -56,6 +58,7 @@ app.use('/api',async(req,res,next)=>{
   if(req.method!=='GET'&&(req.get('origin')!==ORIGIN||req.get('X-Parallel-Request')!=='1'))return res.status(403).json({error:'请求来源无效。'});
   req.identity=await authenticate(req,res);const u=await user(req.identity.uid).catch(e=>{if(e.status===404)return user(req.identity.uid,{create:true});throw e;});if((u.profile.deleting||u.profile.moderation?.suspended)&&req.method!=='GET'&&!['/api/account/delete','/api/reports','/api/feedback','/api/account/consent'].includes(req.originalUrl.split('?')[0]))throw Object.assign(new Error('账号正在注销或受内容审核限制，请联系管理员。'),{status:403});next();
 });
+installPortraitRoutes(app,express,{database,transaction,canReadPortrait,portraitVersion,waitUntil});
 app.get('/api/status/details',async(req,res)=>res.json(await statusDetails(req.identity)));
 app.get('/api/life/control',async(req,res)=>{const u=await user(req.identity.uid);res.json({owner:u.uid,control:u.control,enabled:u.life_enabled,activity:current(u)});});
 app.post('/api/notifications/read',async(req,res)=>res.json(await readNotifications(req.identity.uid,req.body)));
@@ -188,7 +191,7 @@ app.post('/api/avatar',async(req,res)=>{
 app.use((err,req,res,_next)=>{
   const status=err.status||503,limit=databaseLimit(err);
   // Never log provider bodies, SQL connection strings, prompts, photos or credentials.
-  console.warn('parallel-api-error',req.path,'status',status,'code',String(err.code||'unknown').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,50),'resourceLimit',limit||'none');
+  console.warn('parallel-api-error',req.path.replace(/^(\/api\/(?:avatar|community)\/model)\/.*/, '$1'),'status',status,'code',String(err.code||'unknown').replace(/[^a-zA-Z0-9_-]/g,'').slice(0,50),'resourceLimit',limit||'none');
   res.status(status).json({error:limit?'数据库托管资源已达上限，请联系应用管理员。':[400,401,402,403,409].includes(status)?err.message:'云端服务暂时不可用，请稍后刷新。',errorEn:err.errorEn||englishError(status,limit),...(limit?{code:'DATABASE_RESOURCE_LIMIT',resource:limit}:err.code==='CONSENT_OWNER_CHANGED'?{code:err.code}:{})});
 });
 export default app;
