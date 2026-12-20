@@ -36,7 +36,7 @@ export async function build(t,motion,proportions){
     for(const {actor} of actors)actor.userData.animate(time,false,'hobby',true);
     props.update(time);
   };
-  return {world,actors,update,h};
+  return {world,actors,update,h,props};
 }
 
 // Probe only rendered vertices. The base GLB also contains hidden limbs

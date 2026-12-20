@@ -127,31 +127,33 @@ async function unpack(s,record,tab){
 async function restore(s){
   const revision=fitGeneration();
   const live=()=>enabled(s)&&revision===fitGeneration();
-  let record;
-  try{record=await device('readonly',store=>store.get('current'));}catch{}
-  const tab=record===undefined;
-  if(tab)record=sessionStorage.getItem(slot);
-  if(!record||!live())return;
-  try{
-    const model=await unpack(s,record,tab);
-    if(!live())return;
-    if(tab){
-      if(sessionStorage.getItem(slot)!==record)return;
-      // Migrate a still-valid record from an older release, if possible.
-      void save(record,live).catch(()=>{});
-    }
-    return model;
-  }catch{
-    if(!live())return;
-    if(tab){
-      if(sessionStorage.getItem(slot)===record)removeTab();
-    }else{
+  const stored=await device('readonly',store=>store.get('current')).catch(()=>undefined);
+  if(!live())return;
+  if(stored!==undefined){
+    try{
+      const model=await unpack(s,stored,false);
+      return live()?model:undefined;
+    }catch{
+      if(!live())return;
       // Another tab may already have written a new fit while we decrypted.
       await device('readwrite',store=>{
         const read=store.get('current');
-        read.onsuccess=()=>{if(read.result===record&&live())store.delete('current');};
-      });
+        read.onsuccess=()=>{if(read.result===stored&&live())store.delete('current');};
+      }).catch(()=>{});
     }
+  }
+  // A failed device write can leave an older record beside a valid tab copy.
+  if(!live())return;
+  const record=sessionStorage.getItem(slot);
+  if(!record)return;
+  try{
+    const model=await unpack(s,record,true);
+    if(!live()||sessionStorage.getItem(slot)!==record)return;
+    // Migrate a still-valid record from an older release, if possible.
+    void save(record,live).catch(()=>{});
+    return model;
+  }catch{
+    if(live()&&sessionStorage.getItem(slot)===record)removeTab();
   }
 }
 export function readTabFit(s){

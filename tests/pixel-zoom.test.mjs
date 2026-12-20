@@ -78,3 +78,12 @@ test('button and keyboard zoom out, and wheel preserves the off-centre anchor',a
   const [x,y]=metres(exits[2]),[u,v]=ground([40/start.z,-100/start.z],false);
   near((u-x)*exits[2].z,40);near((v-y)*exits[2].z,-100);
 });
+
+test('line and page wheel units match the pixel wheel while the campus is mounted',async t=>{
+  const {board,exits}=await fixture(t);
+  for(const [deltaMode,deltaY] of [[0,48],[1,3],[2,.08]]){
+    board.fire('wheel',{clientX:200,clientY:300,deltaMode,deltaY});
+  }
+  assert.equal(exits.length,3);
+  for(const camera of exits)near(camera.z,start.z*Math.exp(-48*.003));
+});

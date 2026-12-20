@@ -4,8 +4,9 @@ const t=(zh,en)=>window.ParallelV9?.t(zh,en)??en;
 let authUser=null,initializing=true,register=false;
 // Same-origin HttpOnly session cookies are validated by Neon on the server.
 // API calls need no bearer token in JavaScript or browser storage.
-let revoked=false,identityEpoch=0,sessionRequest=null;
+let revoked=false,identityEpoch=0,sessionRequest=null,signingOut=false;
 async function syncAccount(){
+ if(signingOut)return;
  if(sessionRequest)return sessionRequest;
  const ticket=identityEpoch;
  sessionRequest=(async()=>{try{const result=await auth.getSession({query:{disableCookieCache:true}});if(ticket!==identityEpoch)return;if(result.error)throw Error(t('账号验证暂未完成，请重试。','Account verification could not finish. Please try again.'));await connect(result.data);}finally{sessionRequest=null;}})();return sessionRequest;
@@ -41,12 +42,32 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
   if(b.dataset.action==='pause'&&authUser){e.preventDefault();e.stopImmediatePropagation();state.paused=!state.paused;save();render(currentView);try{await pushProfile();await refreshBackend();toast(state.paused?t('云端分身已暂停。','Your cloud avatar is paused.'):t('已允许云端分身继续。','Your cloud avatar can continue.'));}catch(error){toast(t('云端尚未确认暂停状态。','The cloud could not confirm the pause setting.')+' '+error.message);}return;}
   if(!b.dataset.cloud)return;e.preventDefault();e.stopImmediatePropagation();
   if(b.dataset.cloud==='switch'){register=!register;accountModal();}
-  if(b.dataset.cloud==='logout'){identityEpoch++;await auth.signOut();closeModal();await connect(null);toast(t('已退出云端账号。','You are signed out.'));}
+  if(b.dataset.cloud==='logout'){
+   if(signingOut||!authUser)return;
+   signingOut=true;
+   b.disabled=true;
+   const ticket=++identityEpoch;
+   try{
+    const result=await auth.signOut();
+    if(ticket!==identityEpoch)return;
+    if(result?.error||result?.data?.success===false)throw Error('Sign-out failed');
+   }catch{
+    if(ticket===identityEpoch)toast(t('未能确认退出，请检查网络后重试。','Could not confirm sign-out. Check your connection and try again.'));
+    return;
+   }finally{
+    signingOut=false;
+    b.disabled=false;
+   }
+   closeModal();
+   await connect(null);
+   toast(t('已退出云端账号。','You are signed out.'));
+   return;
+  }
   if(b.dataset.cloud==='import'){const old=guestState();state.profile={...old.profile};state.paused=old.paused;state.strangers=old.strangers;state.excluded=old.excluded;state.friends=old.friends;save();await pushProfile();closeModal();render(currentView);toast(t('本设备的访客设定已保存到你的账号。原照片未上传。','This device’s guest settings were saved to your account. Your original photo stayed on this device.'));}
 },true);
 document.addEventListener('submit',async e=>{if(e.target.id!=='cloudAuthForm')return;e.preventDefault();e.stopImmediatePropagation();const form=e.target,button=form.querySelector('button.primary');button.disabled=true;const values=new FormData(form);
   try{const credentials={email:String(values.get('email')),password:String(values.get('password'))};const response=register?await auth.signUp.email({...credentials,name:String(values.get('name'))}):await auth.signIn.email(credentials);form.querySelector('[name=password]').value='';if(response.error)throw Error(response.error.message||t('登录没有完成。','Sign-in could not finish.'));const session=await auth.getSession();if(!session.data?.user)throw Error(t('请按邮件提示完成验证，再登录。','Verify your email before signing in.'));closeModal();await connect(session.data);toast(t('已连接你的云端分身。','Your cloud avatar is connected.'));}
-  catch(error){document.querySelector('#cloudAuthError').textContent=/quota|allowance|resource limit/i.test(error.message)?t('登录服务的项目额度已用尽，暂时无法登录。管理员恢复数据库额度后即可重试，无需修改密码或重新注册。','The sign-in service has reached its project allowance. Try again after the administrator restores database access. You do not need to reset your password or create another account.'):error.message;button.disabled=false;}
+  catch(error){if(!form.isConnected)return;form.querySelector('#cloudAuthError').textContent=/quota|allowance|resource limit/i.test(error.message)?t('登录服务的项目额度已用尽，暂时无法登录。管理员恢复数据库额度后即可重试，无需修改密码或重新注册。','The sign-in service has reached its project allowance. Try again after the administrator restores database access. You do not need to reset your password or create another account.'):error.message;button.disabled=false;}
 },true);
 const refreshBeforeCloud=refreshBackend;
 refreshBackend=async function(quiet=false){await refreshBeforeCloud(quiet);await adoptCloudProfile();if(backend?.authenticated&&backend.user?.id===authUser?.id){const control=backend.lifeControl;if(control&&Number(control.version)>Number(lifeState().control.version||0)){lifeState().control=control;lifeState().enabled=backend.life?.enabled===true;save();if(currentView==='world'&&!aiPending)render('world');}if(backend.autopilot?.enabled&&!lifeState().enabled){lifeState().enabled=true;lifeState().startedAt=backend.life?.startedAt||Date.now();save();}}accountButton();};

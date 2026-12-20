@@ -70,10 +70,38 @@ function canopy(c,random){
     }
   }
 }
+// The paths, floorboards, rugs and exercise mats are static, horizontal
+// meshes in world space. Cache their footprints once, before adding shadows.
+// Keep decals, narrow painted lines and furniture out of foot placement.
+export function floorAt(T,world){
+  const surfaces=[];
+  for(const node of world.children){
+    if(!node.visible||!node.isMesh||node.isInstancedMesh||node.position.y>.08||
+       node.material.transparent||node.material.alphaTest>0)continue;
+    const g=node.geometry;
+    if(!['BoxGeometry','PlaneGeometry','CircleGeometry','ExtrudeGeometry'].includes(g.type))continue;
+    if(!g.boundingBox)g.computeBoundingBox();
+    node.updateMatrix();
+    const {min,max}=g.boundingBox.clone().applyMatrix4(node.matrix);
+    if(max.y<-.05||max.y>.08||max.x-min.x<.5||max.z-min.z<.5)continue;
+    surfaces.push({min,max,circle:g.type==='CircleGeometry'});
+  }
+  surfaces.sort((a,b)=>b.max.y-a.max.y);
+  return (x,z)=>{
+    for(const {min,max,circle} of surfaces){
+      if(x<min.x||x>max.x||z<min.z||z>max.z)continue;
+      if(circle&&((2*x-min.x-max.x)/(max.x-min.x))**2+((2*z-min.z-max.z)/(max.z-min.z))**2>1)continue;
+      return max.y;
+    }
+    return 0; // The streamed campus map uses a single plane at the origin.
+  };
+}
+// The ambient shadow decal needs clearance above paint and surface trim.
 export function groundLevel(env,motion){
   if(env==='court')return motion==='racket'?.062:.042;
   if(['karaoke','party'].includes(env))return .018;
-  if(['dance-studio','yoga-studio'].includes(env))return .043;
+  if(env==='yoga-studio')return .022;
+  if(env==='dance-studio')return -.017;
   if(env==='garden'&&motion==='jog')return .032;
   if(['residence','street','quad','garden','lagunita','sculpture','plaza'].includes(env))return .026;
   return .004;
@@ -82,7 +110,9 @@ function grounding(T,world,actors,set,motion){
   const outdoor=!set.indoor,env=set.environment;
   if(env==='preview'||env==='campus-walk')return;
   const paved=outdoor&&!['court','picnic'].includes(env);
-  const width=outdoor?14:12;
+  // The wall falloff extends to ±8. Cropping at the baseboard leaves a
+  // hard square on the floor when a cutaway wall is behind the camera.
+  const width=outdoor?14:16;
   const people=new Set(actors.map(p=>p.actor));
   const map=texture(T,768,768,(c,random)=>{
     c.translate(384,384);c.scale(768/width,768/width);

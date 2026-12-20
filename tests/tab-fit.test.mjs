@@ -133,6 +133,19 @@ test('device restoration excludes peers, mismatched portraits, corrupted data an
   await late;
   assert.equal(device.size,0);
 });
+
+test('a stale device record does not hide the current tab fit after a temporary storage failure',async t=>{
+  const {rows:tab}=sandbox(t);
+  await write();
+  assert.equal(tab.size,1);
+  const [encrypted]=tab.values();
+  const device=deviceStore(t);
+  device.set('current','invalid');
+  assert.deepEqual(await readTabFit(source),model);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(device.get('current'),encrypted);
+  assert.equal(tab.size,0);
+});
 test('a reset in another tab invalidates old ciphertext even if storage deletion failed',async t=>{
   const {rows}=sandbox(t);
   const previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage');

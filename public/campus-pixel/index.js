@@ -4,7 +4,7 @@
  'use strict';
  const oldRender=renderMap, oldMarkers=positionMapMarkers, oldStatus=updateStreetStatus;
  const preference='parallel-campus-map';
- let session, packagePromise, engine, camera, previousIdentity;
+ let session, packagePromise, engine, camera, provisionalCamera, previousIdentity;
  const display={season:'spring',weather:'clear',daylight:'auto',flat:false,life:true,motion:true,eco:false,pet:'none',level:22,sound:false,steps:false};
  const en=()=>v9lang==='en';
  const text=(zh,english)=>en()?english:zh;
@@ -462,8 +462,9 @@
    };
    ready().then(async module=>{
      if(!current())return;
+     const initial=camera;
      const map=await module.mount(box,{
-       signal:controller.signal,display,text,places,clock:()=>Life.clock(),initial:camera,
+       signal:controller.signal,display,text,places,clock:()=>Life.clock(),initial,
        fallback:onFail,coordinates:(m,t)=>ParallelRandom.coordinates(m,t),
        onCamera(next){
          if(!current())return;
@@ -475,7 +476,7 @@
      });
      if(!current()||!map)return;
      active.map=map;
-     if(camera)active.map.focus(camera);
+     if(camera&&camera!==initial)active.map.focus(camera);
      active.map.sync(snapshot());
      message.remove();
      if(keyboardFocus){keyboardFocus=false;box.querySelector('.pixel-board')?.focus({preventScroll:true});}
@@ -488,9 +489,15 @@
      leave();
    }
    previousIdentity=owner;
-   if(!camera){
+   // While status loads, lifeNow() returns a placeholder on campus. Replace
+   // only that initial camera. Panning, zooming or searching creates a new one.
+   const hasPosition=owner&&backend?.authenticated&&backend.user?.id===owner&&backend.life?.activity?.position;
+   if(!camera||(camera===provisionalCamera&&hasPosition)){
      const pos=positions();
      camera=within(pos)?{lat:pos.lat,lng:pos.lng,z:1.56}:{lat:37.42872,lng:-122.16972,z:1.4};
+     provisionalCamera=owner&&!hasPosition?camera:null;
+     mapCenter={lat:camera.lat,lng:camera.lng};
+     if(session?.shell===shell)session.map?.focus(camera);
    }
    if(!session||shell!==session.shell||session.lang!==v9lang)create(shell);
    updateFooter(shell);
@@ -662,7 +669,7 @@
    showEveryone=mapMode==='street';
    const shell=document.getElementById('campusMap');
    if(shell)streetFrames.delete(shell);
-   leave();camera=null;avatarKey=avatar=null;ownerFit=null;peerFits.clear();display.pet='none';
+   leave();camera=provisionalCamera=null;avatarKey=avatar=null;ownerFit=null;peerFits.clear();display.pet='none';
    changeOwner.call(this,uid);
    if(mapMode==='pixel'&&currentView==='world')renderMap();
  };

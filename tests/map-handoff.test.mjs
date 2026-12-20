@@ -79,3 +79,39 @@ test('wheel input during street startup stays in the map and respects the zoom d
   wheel(-180,true);wheel(-180,true);
   assert.equal(prevented,3);assert.equal(actions.length,1);assert.equal(actions[0][0],'pixel');
 });
+
+test('late sign-in centres the first pixel map once unless the user has already moved it',async()=>{
+  const first={lat:37.42628,lng:-122.157795},other={lat:37.4324,lng:-122.1696};
+  for(const panFirst of [false,true]){
+    const noop=()=>{},shell={
+      isConnected:true,dataset:{},classList:{add:noop,remove:noop,contains:()=>false},
+      parentElement:{querySelector:noop},querySelector:noop,prepend:noop
+    };
+    let camera,pan;
+    const ctx={
+      window:{addEventListener:noop},document:{getElementById:id=>id==='campusMap'?shell:null,
+        createElement:()=>({dataset:{},append:noop,setAttribute:noop,remove:noop})},
+      AbortController,localStorage:{getItem:()=>null},currentView:'other',mapMode:'pixel',mapCenter:null,
+      renderMap:noop,updateStreetStatus:noop,positionMapMarkers:noop,releaseVectorMap:noop,
+      v9Me:()=>'owner',v9lang:'zh',v9Label:noop,v9store:{owner:'owner'},v9community:{world:[]},
+      places:[],state:{profile:{}},lifeManual:()=>false,lifeNow:()=>ctx.backend.life?.activity||{position:campus},
+      backend:{},ParallelV9:{},mapCategory:'all',mapSelected:null,
+      renderer:{mount:async(_,opts)=>{
+        camera=opts.initial;
+        pan=next=>{camera=next;opts.onCamera({...next});};
+        return {focus:pan,sync:noop};
+      }}
+    };
+    vm.runInNewContext(source.replace("import('./map.js')",'Promise.resolve(renderer)'),ctx);
+    ctx.positionMapMarkers();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(camera.lng,campus.lng);
+    if(panFirst)pan({...other,z:2});
+    ctx.backend={authenticated:true,user:{id:'owner'},life:{activity:{position:first}}};
+    ctx.positionMapMarkers();
+    ctx.backend.life.activity.position=campus;
+    ctx.positionMapMarkers();
+    assert.equal(camera.lng,panFirst?other.lng:first.lng);
+    assert.equal(camera.z,panFirst?2:1.56);
+  }
+});

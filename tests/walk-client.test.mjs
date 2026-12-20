@@ -4,10 +4,43 @@ import '../public/walking.js';
 import * as T from '../public/vendor/three-r180.js';
 import {geo,inside,project,collision,garden,pathAngle,walkWorld,campusIndex,surroundings} from '../public/portrait3d/walk-world.js';
 import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
 
 const {stream}=globalThis.ParallelWalking;
 const exit={lat:37.42628,lng:-122.157795};
 const control={version:5,position:exit,activityKey:'walk',place:'evgr'};
+
+test('the walking radar refocuses the map before scrolling from both scene views',()=>{
+  const source=readFileSync(new URL('../public/walking.js',import.meta.url),'utf8');
+  const calls=[],noop=()=>{};
+  class Element extends EventTarget{
+    dataset={};style={};classList={add:noop,remove:noop};children=[];
+    append(el){this.children.push(el);}
+    closest(){return this;}
+    querySelector(){return null;}
+    getContext(){return {};}
+    remove(){}
+    setAttribute(){}
+  }
+  const ctx={
+    window:new EventTarget(),document:{createElement:()=>new Element(),getElementById:id=>({
+      scrollIntoView:()=>calls.push(id)
+    })},
+    ParallelPixelMap:{focusSelf:()=>calls.push('focus')},ParallelRandom:{EVGR:exit},
+    backend:{user:{id:'owner'},life:{activity:{}}},lifeState:()=>({control}),lifeManual:()=>true,
+    v9Me:()=>'owner',tr:zh=>zh,places:[],v9lang:'zh',closeModal:()=>calls.push('close')
+  };
+  vm.runInNewContext(source,ctx);
+  for(const id of ['lifeScene','lifeModalScene']){
+    const scene=Object.assign(new Element(),{id}),signals=new AbortController();
+    ctx.ParallelWalking.options().controls(scene,{mini:noop},signals.signal);
+    const radar=scene.children[0].children.find(node=>node.className==='walk-map');
+    radar.dispatchEvent(new Event('click'));
+    signals.abort();
+    radar.dispatchEvent(new Event('click'));
+  }
+  assert.deepEqual(calls,['focus','campusMap','close','focus','campusMap']);
+});
 
 test('the door opens onto the actual EVGR path, never inside the EVGR footprint',()=>{
   const [x,z]=project(exit);

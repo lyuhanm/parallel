@@ -234,6 +234,28 @@ test('no card artwork for expired sessions, denied access or non-portrait respon
   assert.equal(current,false);
 });
 
+test('peer artwork and local fitting stay bound to the original participant and version',async t=>{
+  const {workers}=preview(t);
+  const peer={id:'user',image:'/api/community/portrait/user/v1'};
+  const {signal}=new AbortController();
+  const current=()=>true;
+  t.mock.method(globalThis,'fetch',async()=>new Response(Uint8Array.of(1,2,3),{headers:{'Content-Type':'image/png'}}));
+  const stale=participantArt(peer,signal,current);
+  peer.image='/api/community/portrait/user/v2';
+  assert.equal(await stale,undefined);
+  const fitting=fitParticipant(peer,signal,current);
+  await tick();
+  assert.equal(workers.length,1);
+  const queued=fitParticipant(peer,signal,current);
+  await tick();
+  peer.image='/api/community/portrait/user/v3';
+  workers[0].message('ready');
+  assert.equal(await fitting,undefined);
+  await tick();
+  assert.equal(workers.length,1);
+  assert.equal(await queued,undefined);
+});
+
 test('restoration reads only the unchanged saved 2D image and shares one read even without appearance fields',async()=>{
   const code=read('public/personalize.js');
   const inFlight=[],renders=[];

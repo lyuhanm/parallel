@@ -149,10 +149,10 @@
    const wrap=container.closest('.life-scene-wrap');
    if(!wrap)return;
    const isRoom=handle.indoor;
-   const root=document.createElement('div');root.className='walk-hud';root.dataset.localeFixed='';
+   const hud=document.createElement('div');hud.className='walk-hud';hud.dataset.localeFixed='';
    const create=(tag,cls,label)=>{
      const node=document.createElement(tag);node.className=cls;
-     if(label)node.textContent=label;if(tag==='button')node.type='button';root.append(node);return node;
+     if(label)node.textContent=label;if(tag==='button')node.type='button';hud.append(node);return node;
    };
    const label=wrap.querySelector('.scene-place');
    if(label)label.textContent=locationText(lease.snapshot());
@@ -213,8 +213,8 @@
      }
    };
    handle.updateHud(101,0);
-   container.append(root);wrap.classList.add('walking');
-   signal.addEventListener('abort',()=>{root.remove();wrap.classList.remove('walking');release();},{once:true});
+   container.append(hud);wrap.classList.add('walking');
+   signal.addEventListener('abort',()=>{hud.remove();wrap.classList.remove('walking');release();},{once:true});
  }
  root.ParallelWalking={options,refresh,reset,stream,drain:()=>live?.drain()};
 })(globalThis);

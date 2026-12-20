@@ -257,15 +257,41 @@ function vegetation(T,parent,items){
     }
   };
 }
+// Use the shortest distance to wall segments, including diagonal corners
+// and courtyard rings. A centre point with four probes misses oblique walls.
+function spaceTo(a,x,z,limit){
+  if(plant(a))return Math.hypot(x-a.x,z-a.z)-(a.kind==='lamp'?.24:.69);
+  if(x<a.x1-limit||x>a.x2+limit||z<a.z1-limit||z>a.z2+limit)return Infinity;
+  if(inside(x,z,a.paths))return -1;
+  if(!limit)return Infinity;
+  let best=limit*limit;
+  for(const ring of a.paths)for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+    const [u,v]=ring[j],dx=ring[i][0]-u,dz=ring[i][1]-v;
+    const t=clamp(((x-u)*dx+(z-v)*dz)/(dx*dx+dz*dz||1),0,1);
+    best=Math.min(best,(x-u-t*dx)**2+(z-v-t*dz)**2);
+  }
+  return Math.sqrt(best);
+}
 export function collision(items){
   const solid=items.filter(a=>a.kind==='house'||a.kind==='water'||plant(a));
-  function blocked(x,z){
+  function blocked(x,z,radius=0,fromX,fromZ){
     for(const a of solid){
-      if(plant(a)){
-        if(Math.hypot(x-a.x,z-a.z)<(a.kind==='lamp'?.24:.69))return a;
-      }else if(x>=a.x1&&x<=a.x2&&z>=a.z1&&z<=a.z2&&inside(x,z,a.paths))return a;
+      const gap=spaceTo(a,x,z,radius);
+      if(gap>=radius)continue;
+      // A venue can spawn inside an outline. It must be possible to walk
+      // out without treating every neighbouring building as passable.
+      if(fromX!==undefined&&gap>=spaceTo(a,fromX,fromZ,radius))continue;
+      return a;
     }
   }
+  blocked.clearance=(x,z)=>{
+    let distance=1.4;
+    for(const a of solid){
+      distance=Math.min(distance,spaceTo(a,x,z,distance));
+      if(distance<=0)return 0;
+    }
+    return distance;
+  };
   return blocked;
 }
 export async function surroundings(nearby,x,z,signal){
@@ -324,6 +350,8 @@ export async function walkWorld(T,world,base,signal){
     group.scale.set(1/scaleX,1,1/scaleZ);
   }
   await refresh();
+  const walkRadius=(globalThis.ParallelSceneLayout?.WALK_RADIUS??.66)*Math.max(scaleX,scaleZ);
+  const clearance=()=>blocked.clearance(px,pz)/Math.max(scaleX,scaleZ);
   let loading=false;
   function move(before,delta){
     const steps=Math.max(1,Math.ceil(Math.hypot(delta.x,delta.z)/.16));
@@ -331,14 +359,7 @@ export async function walkWorld(T,world,base,signal){
     const free=(x,z)=>{
       const at=geo(base,(x-bx)/scaleX,(z-bz)/scaleZ);
       if(at.lng< -122.24||at.lng> -122.04||at.lat<37.35||at.lat>37.51)return false;
-      // Public venue coordinates can start inside a footprint. Walk out,
-      // but never permit a new intersection after clearing its threshold.
-      const a=blocked(px,pz);
-      for(const [u,v] of [[0,0],[.29,0],[-.29,0],[0,.29],[0,-.29]]){
-        const hit=blocked(x+u,z+v);
-        if(hit&&hit!==a&&!blocked(px+u,pz+v))return false;
-      }
-      return true;
+      return !blocked(x,z,walkRadius,px,pz);
     };
     px=bx+before.x*scaleX;pz=bz+before.z*scaleZ;
     for(let i=0;i<steps;i++){
@@ -383,5 +404,5 @@ export async function walkWorld(T,world,base,signal){
     c.beginPath();c.moveTo(0,-21);c.lineTo(15,15);c.lineTo(0,9);c.lineTo(-15,15);c.closePath();c.stroke();c.fill();c.restore();
   }
   signal.addEventListener('abort',()=>{facade.map.dispose();facade.dispose();roof.dispose();},{once:true});
-  return {move,view,mini,angle};
+  return {move,view,mini,angle,clearance};
 }

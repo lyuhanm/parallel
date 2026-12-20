@@ -191,6 +191,22 @@ export function mapGesture(){
  };
 }
 
+// A person's button extends up from the feet and their name sits above it.
+// Leave a landmark tappable even when a group gathers at the same position.
+export function peerPoint(x,y,size,people,landmarks){
+ const step=Math.max(41,size*.8);
+ const blocked=(u,v)=>people.some(([a,b])=>Math.abs(u-a)<step&&Math.abs(v-b)<step*1.12)||
+   landmarks.some(([a,b])=>v-b>-10&&v-b<size+32&&Math.abs(u-a)<(v-b>size-10?46:Math.max(25,size*.32+10)));
+ if(!blocked(x,y))return [x,y];
+ if(!blocked(x,y-12))return [x,y-12];
+ for(let j=0;j<90;j++){
+   const spin=j*2.4,distance=step*Math.sqrt(j+1);
+   const u=x+Math.cos(spin)*distance,v=y+Math.sin(spin)*distance;
+   if(!blocked(u,v))return [u,v];
+ }
+ return [x,y];
+}
+
 export async function mount(box,{signal,text,display,places,clock,initial,onCamera,coordinates,switchStreet,onZoomOut,onPaint,fallback}){
  const {paint,paths}=await loadCampus();
  if(signal.aborted||!box.isConnected)return;
@@ -205,7 +221,7 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
  const ctx=scene.getContext('2d');
  if(!ctx)throw Error('2D graphics unavailable');
  const people=new Map();
- const pins=[];
+ const pins=[],pinTargets=[];
  for(const p of places){
    if(!valid(p)||p.id==='home'||metres(p).some(n=>Math.abs(n)>1850))continue;
    const node=tag(markers,'button','pixel-place');
@@ -402,6 +418,7 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
    zoomAt(location(x,y),x,y,z*factor);
  }
  function designPins(){
+   pinTargets.length=0;
    const cap=clamp(Math.floor(w*h/32500),3,20);
    const visiblePins=[];
    const ranked=pins.slice().sort((a,b)=>priority(a)-priority(b));
@@ -417,7 +434,9 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
        }
      }
      const chosen=p.id===selected;
-     node.hidden=!visible(x,y,w,h,0)||(!chosen&&category!=='all'&&category!==p.category);
+     if(!chosen&&category!=='all'&&category!==p.category){node.hidden=true;continue;}
+     pinTargets.push([x,y]);
+     node.hidden=!visible(x,y,w,h,0);
      if(node.hidden)continue;
      node.classList.toggle('picked',chosen);
      const crowded=visiblePins.length>=cap||visiblePins.some(([u,v])=>Math.abs(x-u)<135&&Math.abs(y-v)<33);
@@ -529,15 +548,7 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
      let [x,y]=point(metres(pos));
      const size=self?spriteSize*1.13:spriteSize;
      if(self)showDirection(x,y,size);
-     if(!self){
-       const step=Math.max(41,spriteSize*.8);
-       let j=0;
-       const anchorX=x,anchorY=y;
-       while(j<90&&placed.some(([a,b])=>Math.abs(x-a)<step&&Math.abs(y-b)<step*1.12)){
-         const spin=j*2.4,distance=step*Math.sqrt(++j);
-         x=anchorX+Math.cos(spin)*distance;y=anchorY+Math.sin(spin)*distance;
-       }
-     }
+     if(!self)[x,y]=peerPoint(x,y,size,placed,pinTargets);
      placed.push([x,y]);
      const [dx,dy]=toward?oblique(toward,display.flat):[0,0];
      // Resolve collisions before culling. A neighbour leaving the viewport
@@ -678,7 +689,9 @@ export async function mount(box,{signal,text,display,places,clock,initial,onCame
  for(const type of ['pointerup','pointercancel','lostpointercapture'])on(window,type,up,{capture:true});
  on(board,'wheel',event=>{
    if(down.size)tap.cancel();
-   event.preventDefault();zoom(Math.exp(-clamp(event.deltaY,-180,180)*.003),...fromPointer(event));
+   event.preventDefault();
+   const dy=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?h:1);
+   zoom(Math.exp(-clamp(dy,-180,180)*.003),...fromPointer(event));
  },{passive:false});
  on(board,'keydown',event=>{
    if(event.target!==board)return;

@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {resolveObjectURL} from 'node:buffer';
 import vm from 'node:vm';
 import {modelPath,download,upload} from '../public/portrait3d/cloud-fit.js';
 import {upgrade,readyOwner,fitParticipant,clear} from '../public/portrait3d/portrait.js';
@@ -91,6 +92,55 @@ test('cloud owner hit skips fitting and subsequent memory hits require no transf
   assert.equal(requests.mock.callCount(),1);
   assert.equal(workers.length,0);
 });
+test('a peer cloud miss cannot start a local fit for a previous session',async t=>{
+  const {workers}=preview(t);
+  const peer={id:'peer-fixture',image:'/api/community/portrait/peer-fixture/abc'};
+  const session={...subject};
+  fake(t,'ParallelV9',{cloudSession:()=>({...session})});
+  t.mock.method(globalThis,'fetch',async url=>{
+    if(url===peer.image){
+      session.epoch++;
+      return new Response('fixture',{headers:{'Content-Type':'image/png'}});
+    }
+    return new Response(null,{status:404});
+  });
+  const fitted=await fitParticipant(peer,new AbortController().signal,ok);
+  assert.equal(workers.length,0);
+  assert.equal(fitted,undefined);
+});
+test('without local fitting support a cloud miss leaves the peer on the stock model',async t=>{
+  fake(t,'Worker',undefined);
+  fake(t,'ParallelV9',{cloudSession:()=>subject});
+  const peer={id:'peer-fixture',image:'/api/community/portrait/peer-fixture/abc'};
+  const requests=t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:404}));
+  assert.equal(await fitParticipant(peer,new AbortController().signal,ok),undefined);
+  assert.equal(requests.mock.callCount(),1);
+});
+test('a cloud peer still renders in a scene without Worker or WebAssembly',async t=>{
+  const {prepare}=await import('../public/portrait3d/scene-kit.js');
+  const {Group}=await import('../public/vendor/three-r180.js');
+  fake(t,'Worker',undefined);
+  fake(t,'WebAssembly',undefined);
+  fake(t,'ParallelV9',{cloudSession:()=>subject});
+  fake(t,'self',{URL});
+  fake(t,'createImageBitmap',async()=>({width:1024,height:1024}));
+  const peer={id:'peer-fixture',image:'/api/community/portrait/peer-fixture/abc'};
+  let calls=0;
+  t.mock.method(globalThis,'fetch',async url=>{
+    if(url instanceof URL)return new Response(readFileSync(url));
+    if(url.startsWith('blob:'))return new Response(resolveObjectURL(url));
+    assert.equal(url,peer.image.replace('/portrait/','/model/'));
+    calls++;
+    return response();
+  });
+  const abort=new AbortController(),matched=Promise.withResolvers();
+  const scene=await prepare({remoteOnly:true,remote:peer,peerSession:ok,onMatch:matched.resolve},abort.signal);
+  t.after(()=>{abort.abort();scene.dispose();});
+  scene.add(new Group(),0,0);
+  scene.personalize({dataset:{}},null,abort,ok);
+  assert.equal(await matched.promise,true);
+  assert.equal(calls,1);
+});
 test('cloud miss fits once, then concurrent views share one upload',async t=>{
   const {workers,open}=preview(t);
   const methods=[];
@@ -143,6 +193,9 @@ test('cloud consent is independent, defaults to off and cannot switch owners mid
   context.modelConsent();
   assert.match(html,/name="enabled"/);
   assert.doesNotMatch(html,/checked|name="images"/);
+  context.backend.avatar={cloud3dAvailable:false,cloud3d:true};
+  context.modelConsent();
+  assert.match(html,/name="enabled" checked/);
   auth.epoch++;
   await assert.rejects(context.saveModelConsent({dataset:{owner:'owner',epoch:'1'}},{}),/账号已变更/);
   assert.equal(calls,0);

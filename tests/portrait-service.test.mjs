@@ -18,7 +18,7 @@ const mine='/api/avatar/model/'+digest;
 async function setup(t){
  const calls=[],app=express(),objects=new Map([[key,zipped]]);
  const row={enabled:true,image_sha:digest,current_sha:digest,object_key:key,object_sha:sha(zipped)};
- const state={version:'portraitV1',blocked:false,reads:0};
+ const state={version:'portraitV1',blocked:false,reads:0,storage:true};
  const store={
   async get(k){state.reads++;state.onGet?.();return objects.get(k);},
   async put(k,b){state.onPut?.();objects.set(k,b);},
@@ -33,7 +33,7 @@ async function setup(t){
   return {rows:[]};
  }};
  app.use(express.json(),(req,res,next)=>{req.identity={uid:'owner001'};next();});
- installPortraitRoutes(app,express,{database:()=>db,transaction:fn=>fn(db),store:()=>store,
+ installPortraitRoutes(app,express,{database:()=>db,transaction:fn=>fn(db),store:()=>state.storage?store:null,
   async canReadPortrait(who,target){
    assert.equal(who,'owner001');assert.equal(target,'artist01');
    if(state.blocked)throw Object.assign(Error('private'),{status:404});
@@ -72,6 +72,18 @@ test('owner model is locked to this session and digest, storage corruption never
  objects.set(key,Buffer.from('bad'));
  assert.equal((await fetchPath(mine)).status,502);
 });
+test('only an authorized owner with the current illustration sees a missing model as an invitation to upload',async t=>{
+ const {fetchPath,row,state}=await setup(t);
+ row.object_key=null;
+ assert.equal((await fetchPath(mine)).status,404);
+ row.current_sha=sha('redraw');
+ assert.equal((await fetchPath(mine)).status,409);
+ row.current_sha=digest;
+ row.enabled=false;
+ assert.equal((await fetchPath(mine)).status,403);
+ assert.equal((await fetchPath(peer)).status,404);
+ assert.equal(state.reads,0);
+});
 test('only a consenting owner can fill an empty slot once, with validated bounded model bytes',async t=>{
  const {row,fetchPath,objects,db,store}=await setup(t);
  const put=(body,headers={})=>fetchPath(mine,{method:'PUT',headers:{'Content-Type':'application/octet-stream',...headers},body});
@@ -86,6 +98,15 @@ test('only a consenting owner can fill an empty slot once, with validated bounde
  assert.equal(row.image_sha,digest);assert.deepEqual(gunzipSync(objects.get(stored)),packet);
  assert.equal((await put(packet)).status,204);assert.equal(row.object_key,stored);
  assert.equal((await portraitStatus(db,'owner001',store)).cloud3dReady,true);
+});
+test('an owner can see and withdraw existing permission even with the object store offline',async t=>{
+ const {db,state,fetchPath}=await setup(t);
+ state.storage=false;
+ assert.deepEqual(await portraitStatus(db,'owner001',null),{cloud3dAvailable:false,cloud3d:true,cloud3dReady:false});
+ const choose=enabled=>fetchPath('/api/avatar/model-consent',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({enabled,expectedSubject:'owner001'})});
+ assert.equal((await choose(true)).status,503);
+ assert.deepEqual(await (await choose(false)).json(),{enabled:false});
  assert.deepEqual(await portraitStatus(db,'owner001',null),{cloud3dAvailable:false});
 });
 test('a consent change during upload cannot publish the result, stale consent forms cannot overwrite a new account',async t=>{

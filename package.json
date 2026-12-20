@@ -1,6 +1,6 @@
 {
   "name": "parallel-campus-cloud",
-  "version": "49.1.8",
+  "version": "49.1.9",
   "private": true,
   "type": "module",
   "scripts": {

@@ -149,7 +149,13 @@ def auto_short(model, r):
 
         def lock(self,p,n,width,thick,phase,tone,cols=11,split=1,tip=.85):
             # Preserve the roll of each combed section even near the part.
-            u=np.linspace(0,1,len(p))
+            # Dense cuts plus the rims can exceed 3 MB even with compressed
+            # atlases. Keep the same locks and endpoints, sampling the main
+            # curves a little less often. Fine splits already use those rows.
+            rows=len(p)
+            if self.full and self.r.glasses and cols>4:
+                rows-=rows//8
+            u=np.linspace(0,1,rows)
             arc=np.r_[0.,np.cumsum(np.linalg.norm(np.diff(p,axis=0),axis=1))]
             def comb(field):
                 t=np.stack([np.interp(u*arc[-1],arc,v) for v in field.T],1)

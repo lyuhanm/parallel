@@ -2,11 +2,11 @@
 // disposed by the scene. There are no per-frame canvas redraws.
 // Coordinates on a work surface are measured forward from the seat. Rotate
 // both the wrist and target when the chair faces a different side of the table.
-export function tableReach(T,actor){
+export function tableReach(T,actor,elbowY=-.13){
   const rig=actor.userData,point=[0,0,0],q=new T.Quaternion();
   const angles=tilt=>[1,-1].map(sign=>new T.Quaternion().setFromEuler(new T.Euler(tilt,.48*sign,0)));
   const palm=angles(-1.15),writing=angles(-1.30);
-  const poles=[new T.Vector3(-1,-.13,-.12),new T.Vector3(1,-.13,-.12)];
+  const poles=[new T.Vector3(-1,elbowY,-.12),new T.Vector3(1,elbowY,-.12)];
   return (i,dx,surface,dz,lift=0,pen=false)=>{
     const c=Math.cos(actor.rotation.y),s=Math.sin(actor.rotation.y);
     point[0]=actor.position.x+c*dx+s*dz;
@@ -33,7 +33,9 @@ export function desktop(T,world,h,item,options){
   const compact=options.participants?.length>0;
   const ink=material('#334854'),brass=material('#ccb071'),cream=material('#fff6dd');
   const coral=material('#b96754'),teal=material('#538682');
-  const reach=tableReach(T,actor);
+  // Lift the elbows clear of the near edge of a book or laptop even when
+  // the torso sways. The wrist targets still put the fingertips on the page.
+  const reach=tableReach(T,actor,.25);
   function print(w,d,dx,y,dz,draw,tilt=0){
     const paper=document.createElement('canvas');
     paper.width=512;paper.height=320;

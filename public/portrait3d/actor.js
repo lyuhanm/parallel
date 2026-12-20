@@ -122,15 +122,17 @@ function skirtDrape(geometry) {
     seated[3*i+1] = y + (dy-y)*blend;
     seated[3*i+2] = z + (dz-z)*blend;
   }
-  let prior = 'standing';
+  let prior = 'standing',priorRight,priorLeft;
   return (pose, right, left) => {
-    if (pose === prior && pose !== 'walk') return;
+    if (pose === prior && right === priorRight && left === priorLeft) return;
     prior = pose;
+    priorRight = right;
+    priorLeft = left;
     if (pose === 'walk') {
       for (let i = first; i < p.count; i++) {
         const x = base[3*i], y = base[3*i+1], z = base[3*i+2];
         const u = clamp((.799-y)/depth,0,1);
-        const swing = (right+(left-right)*ease(.5+x/.195))*u*ease(u,.15,.46)*depth;
+        const swing = (right+(left-right)*ease(.5+x/.195))*u*ease(u,.06,.35)*depth;
         const travel = swing*(.61+.39*ease(.5+(swing<0?-z:z)/.22));
         p.setXYZ(i, x*(1+.068*u), y+.13*Math.abs(travel), z*(1+.18*ease(u,.065,.345))+travel);
       }
@@ -153,16 +155,20 @@ function strideLeg(rig,i,cycle,reach,dip,weight) {
   const swing=Math.max(0,phase*2-1);
   const forward=reach*(phase<.5?1-phase*4:2*ease(swing)-1);
   const lift=Math.sin(Math.PI*swing)**2*weight;
+  const drop=-rig.knees[i].position.y-rig.feet[i].position.y-dip-.069*lift;
+  solveLeg(rig,i,forward,drop,lift*(.11+.25*Math.cos(Math.PI*swing)));
+}
+
+function solveLeg(rig,i,forward,drop,roll) {
   const knee=rig.knees[i].position,foot=rig.feet[i].position;
   const a=Math.hypot(knee.y,knee.z),b=Math.hypot(foot.y,foot.z);
-  const drop=-knee.y-foot.y-dip-.069*lift;
   const flex=Math.acos(clamp((drop*drop+forward*forward-a*a-b*b)/(2*a*b),-1,1));
   const thigh=Math.atan2(forward,drop)+Math.atan2(b*Math.sin(flex),a+b*Math.cos(flex));
   const upper=Math.atan2(knee.z,-knee.y)-thigh;
   const lower=Math.atan2(foot.z,-foot.y)-thigh+flex;
   rig.legs[i].rotation.set(upper,0,0);
   rig.knees[i].rotation.set(lower-upper,0,0);
-  rig.feet[i].rotation.set(-lower+lift*(.11+.25*Math.cos(Math.PI*swing)),0,0);
+  rig.feet[i].rotation.set(-lower+roll,0,0);
 }
 
 export function createActor(world, options, x, z, instance) {
@@ -183,6 +189,62 @@ export function createActor(world, options, x, z, instance) {
   const frame = new T.Matrix4();
   const hand = new V(), normal = new V();
 
+  // The three shoe styles have different toe and heel profiles. Cache each
+  // sole in ankle space so turning and raising a foot move its contact patch.
+  const soles=[[],[]], solePoint=new V();
+  function readSoles() {
+    soles[0].length=soles[1].length=0;
+    for(const part of model.mesh.parent.children){
+      if(!part.visible||!/^wear-(sneakers|boots|flats)$/.test(part.name))continue;
+      const {position:p,skinIndex}=part.geometry.attributes;
+      const {bones,boneInverses}=part.skeleton;
+      for(let j=0;j<p.count;j++){
+        if(p.getY(j)>.05)continue; // include the wider bevel around the sole
+        const index=skinIndex.getX(j),side=rig.feet.indexOf(bones[index]);
+        if(side>=0)soles[side].push(new V().fromBufferAttribute(p,j).applyMatrix4(boneInverses[index]));
+      }
+    }
+  }
+  function support(i) {
+    const foot=rig.feet[i];
+    foot.updateWorldMatrix(true,false);
+    let lift=-Infinity,lowest=Infinity;
+    for(const point of soles[i]){
+      solePoint.copy(point).applyMatrix4(foot.matrixWorld);
+      lowest=Math.min(lowest,solePoint.y);
+      lift=Math.max(lift,rig.floorAt(solePoint.x,solePoint.z)-solePoint.y);
+    }
+    return lift===-Infinity?rig.floorAt(group.position.x,group.position.z):lowest+lift;
+  }
+  function plantFeet() {
+    const right=support(0),left=support(1);
+    rig.baseY=group.position.y=Math.min(right,left);
+    if(Math.abs(right-left)<.00001)return;
+    // At a rug edge only the higher leg needs to bend. Preserve the stride,
+    // the shoe angle and both segment lengths while lifting that ankle.
+    const i=right>left?0:1,leg=rig.legs[i],knee=rig.knees[i],foot=rig.feet[i];
+    const roll=leg.rotation.x+knee.rotation.x+foot.rotation.x;
+    foot.getWorldPosition(solePoint);
+    group.worldToLocal(solePoint).divideScalar(scale).sub(b.Hips.position).sub(leg.position);
+    solveLeg(rig,i,solePoint.z,-solePoint.y-Math.abs(right-left)/scale,roll);
+    return true;
+  }
+  function placeFeet(striding=false) {
+    if(rig.seated||rig.lying)return;
+    if(!striding){
+      b.Hips.position.copy(hip0);
+      for(let i=0;i<2;i++){
+        rig.legs[i].quaternion.identity();
+        rig.knees[i].quaternion.identity();
+        rig.feet[i].quaternion.identity();
+      }
+    }
+    const uneven=rig.floorAt&&plantFeet();
+    if(!skirt?.visible)return;
+    if(striding||uneven)drape?.('walk',-Math.sin(rig.legs[0].rotation.x),-Math.sin(rig.legs[1].rotation.x));
+    else drape?.('standing');
+  }
+
   function dimensions() {
     const ratio = wardrobe.proportion === 'petite' ? .88 : wardrobe.proportion === 'tall' ? 1.08 : 1;
     scale = sceneScale * ratio;
@@ -195,6 +257,7 @@ export function createActor(world, options, x, z, instance) {
     rig.height = 1.273*scale + .327*sceneScale;
     rig.shoulder = 1.131*scale;
     rig.hip = (hip0.y + b.RightUpperLeg.position.y) * scale;
+    readSoles();
     const garment = model.scene.getObjectByName('wear-skirt');
     if (garment && garment !== skirt) {
       skirt = garment;
@@ -360,11 +423,19 @@ export function createActor(world, options, x, z, instance) {
     // The bind knees sit slightly forward of the hip. Account for that
     // offset so both soles remain flush for short and tall avatars.
     const knee = b.RightLowerLeg.position;
-    const drop = -knee.y + rig.baseY/scale;
-    const theta = Math.acos(clamp(drop/Math.hypot(knee.y,knee.z),-1,1)) - Math.atan2(knee.z,-knee.y);
+    const angleAt = floor => Math.acos(clamp((-knee.y+(rig.baseY-floor)/scale)/Math.hypot(knee.y,knee.z),-1,1))
+      - Math.atan2(knee.z,-knee.y);
+    const initial=angleAt(0);
     for (let i=0; i<2; i++) {
-      rig.legs[i].rotation.x = -theta;
-      rig.knees[i].rotation.x = theta;
+      // Locate the seated shoe first. It may land on a different rug from
+      // the chair. Keep the pelvis on the cushion when adjusting the knee.
+      rig.legs[i].rotation.x = -initial;
+      rig.knees[i].rotation.x = initial;
+      if(rig.floorAt){
+        const theta=angleAt(support(i));
+        rig.legs[i].rotation.x=-theta;
+        rig.knees[i].rotation.x=theta;
+      }
       rig.arms[i].rotation.set(-.87,0,i?-.28:.28);
       rig.elbows[i].rotation.set(-1,0,i?-.35:.35);
     }
@@ -476,23 +547,39 @@ export function createActor(world, options, x, z, instance) {
     return true;
   }
 
-  const lifted=new V(),rest=new V(),waveWrist=new Q(),waveTarget=[];
+  const lifted=new V(),rest=new V(),wavePole=new V(),waveWrist=new Q(),waveTarget=[];
+  const wideArm=new Q(),wideElbow=new Q(),wideWrist=new Q(),palmAim=new Q();
+  // Keep the original sweeping wave in open space. Near a wall or another
+  // walker the elbow folds behind the arm and the palm rises beside the face.
+  function tuck(i,room,w,rock,forward) {
+    const sign=i?1:-1,arm=rig.arms[i],elbow=rig.elbows[i],wrist=rig.wrists[i];
+    wideArm.copy(arm.quaternion);
+    wideElbow.copy(elbow.quaternion);
+    wideWrist.copy(wrist.quaternion);
+    if(i)palmAim.set(palmAim.x,-palmAim.y,-palmAim.z,palmAim.w);
+    lifted.set(sign*(.36+.025*rock),2.072,.205).multiplyScalar(rig.bodyRatio);
+    lifted.applyQuaternion(orientation).add(group.position);
+    rest.lerp(lifted,w);
+    rest.y+=.114*forward;
+    waveWrist.slerp(aim.copy(palmAim).premultiply(orientation),ease(w,.18,1));
+    reach(i,rest.toArray(waveTarget),waveWrist,wavePole.set(sign*.5,-.2,-1));
+    arm.quaternion.slerp(wideArm,room);
+    elbow.quaternion.slerp(wideElbow,room);
+    wrist.quaternion.slerp(wideWrist,room);
+  }
   function gesture(time) {
     if (closed || rig.lying) return;
-    // Props add their own head accents and knee bends after the base pose.
-    // Keep the gaze anchor independent and preserve planted feet.
+    // Props add their own head accents after the base pose. Keep the gaze
+    // anchor independent and leave each planted shoe at its solved angle.
     b.Head.quaternion.multiply(faceCentre.quaternion);
     faceCentre.quaternion.identity();
-    if (rig.activityMotion === 'jog') {
-      for (let i=0; i<2; i++) rig.knees[i].rotation.x = -rig.legs[i].rotation.x-rig.feet[i].rotation.x;
-    } else if (rig.activityMotion === 'dance' && !rig.seated) {
-      for (let i=0; i<2; i++) rig.feet[i].rotation.x = -rig.knees[i].rotation.x;
-    }
     if (!active) return;
     start ??= time;
     const t = time - start;
     if (t >= 2.25) { active=null; return; }
     const w = ease(t,0,.44)*(1-ease(t,1.74,2.25));
+    if(!w||!['wave','cheer','dance'].includes(active))return;
+    const room=rig.closeGroup?0:rig.gestureClearance?ease(rig.gestureClearance(),.88,1.34):1;
     if (active === 'wave' || active === 'cheer') {
       const beat = ease(t,.37,.65)*(1-ease(t,1.43,1.79));
       const phase = 10.1*(t-.5);
@@ -507,10 +594,9 @@ export function createActor(world, options, x, z, instance) {
       side.crossVectors(hand,normal).normalize();
       normal.crossVectors(side,hand);
       aim.setFromRotationMatrix(frame.makeBasis(side,hand,normal)).multiply(handFrame);
-      if(rig.seated || rightBusy.has(rig.activityMotion) || rig.tools?.length || rig.closeGroup){
+      if(rig.seated || rightBusy.has(rig.activityMotion) || rig.tools?.length){
         // Lift out of the working pose before rotating the palm. Interpolating
         // joint angles directly can sweep fingers through keys, cups and books.
-        if(!w)return;
         const i=rightBusy.has(rig.activityMotion)?1:0,sign=i?1:-1;
         if(i)aim.set(aim.x,-aim.y,-aim.z,aim.w);
         const ratio=rig.bodyRatio;
@@ -520,23 +606,51 @@ export function createActor(world, options, x, z, instance) {
         rest.lerp(lifted,w);
         rest.y+=.114*forward;
         waveWrist.copy(rig.wrists[i].getWorldQuaternion(inv)).slerp(aim.premultiply(orientation),ease(w,.18,1));
-        reach(i,rest.toArray(waveTarget),waveWrist);
+        if(rig.seated){
+          // Start with the elbow already solved for the desk. Switching to
+          // the wave's bend too soon drops the cuff through the keyboard.
+          wavePole.copy(rig.elbows[i].position).applyQuaternion(rig.arms[i].quaternion).normalize();
+          wavePole.lerp(lifted.set(sign,-.55,-.18),ease(w,0,.38));
+        }
+        reach(i,rest.toArray(waveTarget),waveWrist,rig.seated?wavePole:undefined);
         return;
       }
-      waveWrist.copy(aim);
+      if(room<1){
+        rig.hands[0].getWorldPosition(rest);
+        rig.wrists[0].getWorldQuaternion(waveWrist);
+      }
+      palmAim.copy(aim);
       swing(b.RightUpperArm,b.RightLowerArm,lift,.38+.74*forward,w);
       swing(b.RightLowerArm,b.RightHand,elbow,.32+1.23*forward+.045*rock,w);
-      aim.copy(waveWrist).premultiply(b.RightLowerArm.getWorldQuaternion(inv).invert().multiply(orientation));
+      aim.copy(palmAim).premultiply(b.RightLowerArm.getWorldQuaternion(inv).invert().multiply(orientation));
       b.RightHand.quaternion.slerp(aim,w);
+      if(room<1)tuck(0,room,w,rock,forward);
       if (active === 'cheer') {
-        b.LeftUpperArm.rotation.set(-.32*w,0,1.90*w);
-        b.LeftLowerArm.rotation.set(-.35*w,0,.46*w);
+        if(room<1){
+          rig.hands[1].getWorldPosition(rest);
+          rig.wrists[1].getWorldQuaternion(waveWrist);
+        }
+        wideArm.copy(b.LeftUpperArm.quaternion);
+        wideElbow.copy(b.LeftLowerArm.quaternion);
+        b.LeftUpperArm.rotation.set(-.32,0,1.90);
+        b.LeftLowerArm.rotation.set(-.35,0,.46);
+        b.LeftUpperArm.quaternion.slerp(wideArm,1-w);
+        b.LeftLowerArm.quaternion.slerp(wideElbow,1-w);
+        if(room<1)tuck(1,room,w,-rock,forward);
       }
     }
     if (active === 'dance' && !rig.seated && !rig.tools?.length && !rig.closeGroup && !rightBusy.has(rig.activityMotion)) {
       for (let i=0;i<2;i++) {
-        rig.arms[i].rotation.set(-.21*w,0,(i?1:-1)*w*(.79+.37*Math.sin(6.6*t+i)));
-        rig.elbows[i].rotation.set(-.85*w,0,(i?1:-1)*.48*w);
+        const beat=Math.sin(6.6*t+i);
+        // Blend from the current stride, including the last steps as the
+        // gesture ends. Resetting the arm angles to zero snaps the cuffs.
+        const side=i?1:-1;
+        wideArm.copy(rig.arms[i].quaternion);
+        wideElbow.copy(rig.elbows[i].quaternion);
+        rig.arms[i].rotation.set(-.21+(.07+.09*beat)*(1-room),0,side*room*(.79+.37*beat));
+        rig.elbows[i].rotation.set(-.19-.66*room,0,side*.48*room);
+        rig.arms[i].quaternion.slerp(wideArm,1-w);
+        rig.elbows[i].quaternion.slerp(wideElbow,1-w);
       }
     }
   }
@@ -573,7 +687,9 @@ export function createActor(world, options, x, z, instance) {
     if (motion) {
       const pulse = ease(Math.sin(time*20.3+angle+.84*Math.sin(time*4.7)),-.72,.95);
       const phrase = ease(Math.sin(time*2.8+angle),-.99,-.62);
-      motion.palm.w = sleeping?0:greeting;
+      // Only the right hand has the finger-spread shader. If the left
+      // hand is waving, keep the right hand wrapped around its tool.
+      motion.palm.w = sleeping||rightBusy.has(rig.activityMotion)?0:greeting;
       motion.seam.w = sleeping?0:blend*phrase*(.05+pulse*(.44+.26*accent+.11*Math.sin(time*9)));
     }
     if (rig.lying) {
@@ -633,9 +749,6 @@ export function createActor(world, options, x, z, instance) {
         rig.arms[i].rotation.set(cinema?-.26:-.87+.025*Math.sin(time*.86+i),0,k*(cinema?-.13:-.27));
         rig.elbows[i].rotation.set(cinema?-.76:-1-(meal?.22*Math.sin(time*1.3):0),0,-k*.34);
       } else {
-        rig.legs[i].quaternion.identity();
-        rig.knees[i].quaternion.identity();
-        rig.feet[i].quaternion.identity();
         const emphasis = i ? (e?.gesture||0) : 0;
         if(free){
           const loose=Math.sin(time*1.49+angle+i*.73);
@@ -652,9 +765,7 @@ export function createActor(world, options, x, z, instance) {
       b.Hips.position.y -= floor;
       b.Spine.rotation.y = -.054*Math.sin(phase);
     }
-    if (stroll(dt,walking,free)||athletic) {
-      drape?.('walk',-Math.sin(rig.legs[0].rotation.x),-Math.sin(rig.legs[1].rotation.x));
-    } else if (!rig.seated) drape?.('standing');
+    placeFeet(stroll(dt,walking,free)||athletic);
     if (!deferGestures) gesture(time);
   }
 
@@ -668,7 +779,7 @@ export function createActor(world, options, x, z, instance) {
   }
 
   Object.assign(rig, { seated:false, lying:false, talking:false, gaze:0, baseY:0,
-    stand:reset, sit, lie, reach, play, gesture, animate, replace, dress, dispose });
+    stand:reset, sit, lie, reach, play, gesture, animate, placeFeet, replace, dress, dispose });
   attach(instance);
   world.add(group);
   return group;

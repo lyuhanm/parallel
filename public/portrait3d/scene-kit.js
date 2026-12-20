@@ -9,7 +9,7 @@ import {createActor} from './actor.js';
 
 import {castName} from './identity.js';
 export {castName};
-export {sky,veneer,groundLevel,illuminate} from './lighting.js';
+export {sky,veneer,floorAt,groundLevel,illuminate} from './lighting.js';
 export {desktop,tableReach} from './desktop.js';
 const cast=new Map();
 export function stock(options,index=0){
@@ -122,10 +122,6 @@ export async function prepare(options,signal,source){
       upgrade(container,source,options,{abort,checked:true,replace:model=>replace(0,model,current)},current);
     }
     // Only use already-authorized public illustrations for visible participants.
-    if(!globalThis.Worker||!globalThis.WebAssembly){
-      if(options.remoteOnly)options.onMatch?.(false);
-      return;
-    }
     if(people.length>1||options.remoteOnly){
       const peerValid=options.peerSession||globalThis.ParallelV9?.session?.();
       if(!peerValid)return;
@@ -133,12 +129,14 @@ export async function prepare(options,signal,source){
       (async()=>{
         for(let i=options.remoteOnly?0:1;i<people.length&&fresh();i++){
           try{
-            const model=await fitParticipant(options.remoteOnly?options.remote:people[i],signal,fresh,
+            const peer=options.remoteOnly?options.remote:people[i];
+            const id=peer?.id,image=peer?.image;
+            const currentPeer=()=>fresh()&&peer?.id===id&&peer?.image===image;
+            const model=await fitParticipant(peer,signal,currentPeer,
               options.remoteOnly?options.illustration:undefined);
             if(model){
-              await replace(i,model,fresh);
-              const peer=options.remoteOnly?options.remote:people[i];
-              if(fresh()){
+              await replace(i,model,currentPeer);
+              if(currentPeer()){
                 if(options.remoteOnly)container.dataset.portrait='strands';
                 globalThis.ParallelPixelMap?.rememberPeer?.(peer,model.pixel);
               }

@@ -20,6 +20,7 @@ function pump(){
     const {signal,bytes,onStage,resolve,reject}=job;
     signal.removeEventListener('abort',job.remove);
     if(signal.aborted){reject(abortError());continue;}
+    if(job.current&&!job.current()){resolve();continue;}
     running=job;
     function done(){
       signal.removeEventListener('abort',done);
@@ -35,10 +36,10 @@ function pump(){
     return;
   }
 }
-function request(bytes,signal,onStage){
+function request(bytes,signal,onStage,current){
   if(signal.aborted)return Promise.reject(abortError());
   return new Promise((resolve,reject)=>{
-    const job={bytes,signal,onStage,resolve,reject,remove(){
+    const job={bytes,signal,onStage,current,resolve,reject,remove(){
       waiting.delete(job);
       reject(abortError());
     }};
@@ -255,33 +256,40 @@ function participantPath(person,signal,current){
 export async function participantArt(person,signal,current){
   const url=participantPath(person,signal,current);
   if(!url)return;
+  const id=person.id;
+  const valid=()=>!signal.aborted&&current()&&person.id===id&&person.image===url;
   const res=await fetch(url,{cache:'no-store',credentials:'same-origin',redirect:'error',signal});
-  if(signal.aborted||!res.ok||!current()||!/^image\/(webp|jpeg|png)\b/i.test(res.headers.get('Content-Type')||'')||
+  if(!valid()||!res.ok||!/^image\/(webp|jpeg|png)\b/i.test(res.headers.get('Content-Type')||'')||
     Number(res.headers.get('Content-Length'))>1500000)return;
   const bytes=new Uint8Array(await res.arrayBuffer());
-  if(signal.aborted||!current()||!bytes.length||bytes.length>1500000)return;
-  return {id:person.id,url,blob:new Blob([bytes],{type:res.headers.get('Content-Type').split(';')[0]})};
+  if(!valid()||!bytes.length||bytes.length>1500000)return;
+  return {id,url,blob:new Blob([bytes],{type:res.headers.get('Content-Type').split(';')[0]})};
 }
 
 export async function fitParticipant(person,signal,current,shared){
   const url=participantPath(person,signal,current);
   if(!url)return;
+  const id=person.id;
   const session=globalThis.ParallelV9?.cloudSession?.();
+  const valid=()=>{
+    if(signal.aborted||!current()||person.id!==id||person.image!==url)return false;
+    if(!session)return true;
+    const now=globalThis.ParallelV9?.cloudSession?.();
+    return now?.uid===session.uid&&now?.epoch===session.epoch;
+  };
   if(session){
-    const valid=()=>{
-      const now=globalThis.ParallelV9?.cloudSession?.();
-      return !signal.aborted&&current()&&now?.uid===session.uid&&now.epoch===session.epoch&&person.image===url;
-    };
     try{
       const cloud=await import('./cloud-fit.js');
       const model=await cloud.download(url.replace('/portrait/','/model/'),session,signal,valid);
       if(model&&valid())return model;
     }catch{/* The regular portrait route enforces its own visibility check. */}
-    if(!valid())return;
   }
-  const art=await (shared||participantArt(person,signal,current));
-  if(!art||signal.aborted||!current()||art.id!==person?.id||art.url!==person.image)return;
+  // A ready cloud model needs neither the local worker nor WebAssembly.
+  if(!valid()||!globalThis.Worker||!globalThis.WebAssembly)return;
+  const art=await (shared||participantArt(person,signal,valid));
+  if(!art||!valid()||art.id!==id||art.url!==url)return;
   const bytes=new Uint8Array(await art.blob.arrayBuffer());
-  if(signal.aborted||!current())return;
-  return request(bytes,signal,()=>{});
+  if(!valid())return;
+  const model=await request(bytes,signal,()=>{},valid);
+  if(valid())return model;
 }

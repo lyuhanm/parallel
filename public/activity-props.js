@@ -77,7 +77,7 @@
   gold.metalness=.43;gold.roughness=.25;
   rounded(w,.095,.824,wood,0,.996,.168,table);solid(x,z+.768,w,.824);
   rounded(w-.14,.836,.638,panel,0,.548,.176,table);
-  box(w-.214,.12,.541,dark,0,.06,.187,table);
+  box(w-.214,.16,.541,dark,0,.06,.187,table);
   for(const s of [-1,1]){
    const a=s*(w-.187)/4;
    rounded((w-.21)/2,.727,.042,panel,a,.537,.504,table);
@@ -156,21 +156,28 @@
   });
   actor.rotation.y=0;
   const support=new T.Quaternion().setFromEuler(new T.Euler(-1.33,0,-.90,'ZXY'));
-  const down=new T.Vector3(0,-1,0),delta=new T.Vector3();
+  // Keep the handle between the thumb and fingertips. Solve the hand from
+  // the submerged end so that stirring never drives the shaft into the palm.
+  const up=new T.Vector3(0,1,0),axis=new T.Vector3(),offset=new T.Vector3();
+  spoon.position.set(.030,-.105,-.006);
+  spoon.quaternion.setFromUnitVectors(up,new T.Vector3(.5,0,.866).normalize());
+  const palm=spoon.quaternion.clone().invert(),grip=new T.Quaternion(),target=new T.Vector3(),point=[];
   function stir(t){
    const angle=t*(bake?3.93:2.36)+phase;
    rig.torso.rotation.x=.132+.011*Math.cos(angle);
    rig.head.parent.rotation.x=.238+.026*Math.sin(angle);
    const a=.076*Math.cos(angle),b=.075*Math.sin(angle);
    ingredients.rotation.y=-angle*.54;
-   rig.reach(0,[actor.position.x-.053+a,1.493+.012*Math.sin(angle*2),actor.position.z+.535+b]);
+   const scale=rig.bodyRatio;
+   spoon.scale.y=1/scale;
+   axis.set(-.12+.05*Math.sin(angle),1,-.16+.05*Math.cos(angle)).normalize();
+   grip.setFromUnitVectors(up,axis).multiply(palm);
+   table.localToWorld(target.set(a,1.204,b));
+   target.addScaledVector(axis,.293).addScaledVector(offset.copy(spoon.position).applyQuaternion(grip),-scale);
+   rig.reach(0,target.toArray(point),grip);
    // Brace the bowl from outside, or rest the fingers on top of the handle.
    // Compensate for hand width when a taller or shorter model is fitted.
-   const scale=rig.shoulder/(1.131*1.55);
-   rig.reach(1,bake?[x+.275+.054*(scale-1),1.255,z+.517]:[x+.292,1.304+.058*(scale-1),z+.494],support);
-   delta.set(a,1.204,b);table.localToWorld(delta);
-   spoon.parent.worldToLocal(delta);spoon.scale.y=delta.length()/.293;
-   spoon.quaternion.setFromUnitVectors(down,delta.normalize());
+   rig.reach(1,bake?[x+.280+.074*(scale-1),1.255,z+.517]:[x+.292,1.304+.058*(scale-1),z+.494],support);
   }
   stir(0);updates.push(stir);
  }
@@ -510,16 +517,17 @@
   for(const s of [-1,1])detail(brass,.011,.070,.013,.212*s,1.157,.690);
   detail(lacquer,.60,.033,.12,0,1.117,.70);
   detail(brass,.55,.021,.019,0,1.143,.656);
-  const white=[];
+  const white=[],keyScale=new T.Vector3(pitch*.935,.048,.298);
+  const keyTop=1.072,keyY=keyTop-keyScale.y/2;
   for(let j=0;j<52;j++){
    const a=(j-25.5)*pitch;
-   white.push(matrix.makeScale(pitch*.935,.038,.298).setPosition(a,1.048,.49).clone());
+   white.push(matrix.makeScale(keyScale.x,keyScale.y,keyScale.z).setPosition(a,keyY,.49).clone());
    if(j<51&&![1,4].includes(j%7))detail(ebony,pitch*.58,.046,.132,a+pitch/2,1.084,.571);
   }
   for(const [mat,parts]of batch)blocks(mat,parts);
   const keys=blocks(material('#fff6e8'),white);
   keys.instanceMatrix.setUsage(T.DynamicDrawUsage);keys.name='white-keys';
-  const previous=[],keyScale=new T.Vector3(pitch*.935,.038,.298);
+  const previous=[];
   updates.push(()=>{for(const k of previous)keys.setMatrixAt(k,white[k]);previous.length=0;});
   return function pianist(actor,part){
    const rig=actor.userData,a=actor.position.x-x;
@@ -534,20 +542,22 @@
     cylinder(.029,.028,.048,brass,dx,.035,dz,bench);
    }
    const melody=[0,2,4,3,2,0,-1,0,2,4,5,4,2,1,0,-2],bass=[0,2,-1,1,-2,0,-3,-1];
-   // Mirrored three-quarter palms, fingertips down. A fixed wrist angle
-   // keeps the thumbs level as the forearms cross the edge of the keybed.
-   const palms=[1,-1].map(s=>new T.Quaternion().setFromEuler(new T.Euler(-1.51,s*.801,s*.621)));
-   const poles=[-1,1].map(s=>new T.Vector3(s,-.065,-.18));
+   // Roll each palm so one fingertip follows the descending key while
+   // its neighbour stays clear of the higher, unpressed key.
+   const palms=[1,-1].map(s=>new T.Quaternion().setFromEuler(new T.Euler(-1.52,s*.601,s*.636)));
+   // Lift the outside elbow enough for the cuff to clear the key fronts.
+   const poles=[-1,1].map(s=>new T.Vector3(s,.15,-.18));
    function note(hand,t,phrase){
     const i=Math.floor(t),p=t-i;
     const center=Math.round(25.5+(a+(hand?1:-1)*.259)/pitch);
     const k=center+phrase[i%phrase.length],next=center+phrase[(i+1)%phrase.length];
     const shift=T.MathUtils.smoothstep(p,.70,1),press=T.MathUtils.smoothstep(p,0,.12)*(1-T.MathUtils.smoothstep(p,.61,.79));
     const dx=(k+(next-k)*shift-25.5)*pitch;
-    matrix.makeRotationX(-.035*press).scale(keyScale).setPosition((k-25.5)*pitch,1.048-.005*press,.49);
+    const drop=.005*press;
+    matrix.makeRotationX(-.035*press).scale(keyScale).setPosition((k-25.5)*pitch,keyY-drop,.49);
     keys.setMatrixAt(k,matrix);keys.instanceMatrix.needsUpdate=true;previous.push(k);
     const scale=rig.bodyRatio;
-    rig.reach(hand,[x+dx+(hand?1:-1)*.006*scale,1.072+.071*scale-.005*press+.020*Math.sin(shift*Math.PI),z+.501-.118*scale],palms[hand],poles[hand]);
+    rig.reach(hand,[x+dx+(hand?1:-1)*.015*scale,keyTop-drop+.0695*scale+.020*Math.sin(shift*Math.PI),z+.501-.118*scale],palms[hand],poles[hand]);
    }
    function play(t){
     const beat=Math.max(0,t)*3.25+part*.19;
@@ -562,6 +572,9 @@
   };
  }
  // Centre each keyboard between two players. A spare soloist has their own.
+ // The outside edge of a single grand extends farther past its player
+ // than that of a shared instrument. Measure the finished ensemble once.
+ const pianoBounds=motion==='piano'&&actors.length>1?new T.Box3():null;
  if(motion==='piano'){
   const spacing=1.29,count=actors.length,offset=count>1&&count%2?.5:0;
   for(let i=0;i<actors.length;i+=2){
@@ -572,11 +585,57 @@
     actor.position.set(centre+(j-(pair.length-1)/2)*spacing,0,z);seat(actor,j);
    });
   }
+  if(pianoBounds)for(const node of world.children){
+   if(node.userData.activityProp==='grand-piano')pianoBounds.expandByObject(node);
+  }
  }
+ const tennis=o.activityKey==='tennis';
  if(motion==='racket'){
-  box(6,.025,8,material('#879e91'),0,.035,-1.4);for(const x of[-2.5,2.5])box(.035,.012,7.4,cream,x,.055,-1.4);for(const z of[-5.1,2.3])box(5,.012,.035,cream,0,.055,z);box(.035,.012,7.4,cream,0,.055,-1.4);
-  for(const x of[-2.7,2.7])cylinder(.027,.027,1.10,dark,x,.55,-1.5);box(5.45,.035,.025,cream,0,1.12,-1.5);
-  const canvas=document.createElement('canvas');canvas.width=canvas.height=128;const c=canvas.getContext('2d');c.clearRect(0,0,128,128);c.strokeStyle='rgba(239,242,227,.65)';c.lineWidth=1;for(let n=0;n<=128;n+=16){c.beginPath();c.moveTo(n,0);c.lineTo(n,128);c.moveTo(0,n);c.lineTo(128,n);c.stroke();}const tex=new T.CanvasTexture(canvas);tex.wrapS=tex.wrapT=T.RepeatWrapping;tex.repeat.set(6,1);mesh(new T.PlaneGeometry(5.4,.80),new T.MeshStandardMaterial({map:tex,transparent:true,side:T.DoubleSide,depthWrite:false,roughness:1}),0,.7,-1.5);
+  // Players face +Z. Leave room for a full swing on the practice side.
+  const netZ=tennis?3.44:4.50,half=tennis?7.32:6.7,doubles=tennis?3.3:3.05,singles=tennis?2.48:2.59;
+  const surface=.0475,post=tennis?3.52:doubles,top=surface+(tennis?1.07:1.55);
+  const mount=tennis?surface-.01:surface;
+  const court=material(tennis?'#4383a7':'#438e78'),border=material(tennis?'#629282':'#49776e');
+  box(7.24,.055,2*half+1.8,border,0,.01,netZ);
+  box(2*doubles+.044,.025,2*half+.044,court,0,.035,netZ);
+  const marks=[],mark=(x,z,w,d)=>marks.push([x,netZ+z,w,d]);
+  const service=tennis?3.94:1.98;
+  for(const side of[-1,1]){
+   for(const edge of[singles,doubles])mark(side*edge,0,.043,2*half);
+   mark(0,side*half,2*doubles+.043,.044);
+   mark(0,side*service,2*(tennis?singles:doubles),.042);
+   if(tennis)mark(0,side*(half-.07),.042,.14);
+   else{
+    mark(0,side*(half-.76),2*doubles,.042);
+    mark(0,side*(half+service)/2,.042,half-service);
+   }
+   cylinder(.036,.04,top-mount,dark,side*post,(mount+top)/2,netZ);
+   cylinder(.083,.095,.052,dark,side*post,mount+.026,netZ);
+  }
+  if(tennis)mark(0,0,.042,2*service);
+  const lines=new T.InstancedMesh(new T.BoxGeometry(1,.0016,1),cream,marks.length),matrix=new T.Matrix4();
+  marks.forEach(([x,z,w,d],i)=>lines.setMatrixAt(i,matrix.makeScale(w,1,d).setPosition(x,surface,z)));
+  lines.receiveShadow=true;lines.name='court-lines';world.add(lines);
+  // The badminton mesh stops well above the ground. Keep the tape and
+  // mesh on the same curve, with a deeper dip at the tennis centre strap.
+  const drop=tennis?.156:.026,depth=tennis?1.04:.76;
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=128;
+  const c=canvas.getContext('2d');c.strokeStyle='#ffffff';c.lineWidth=1.7;
+  for(let n=8;n<128;n+=16){c.beginPath();c.moveTo(n,0);c.lineTo(n,128);c.moveTo(0,n);c.lineTo(128,n);c.stroke();}
+  const tex=new T.CanvasTexture(canvas);tex.wrapS=tex.wrapT=T.RepeatWrapping;
+  tex.repeat.set(tennis?14:18,2);
+  const net=new T.MeshStandardMaterial({color:'#224b4c',map:tex,transparent:true,opacity:.64,side:T.DoubleSide,depthWrite:false,roughness:1});
+  const band=cream.clone();band.side=T.DoubleSide;
+  for(const tape of[false,true]){
+   const panel=new T.PlaneGeometry(post*2,tape?.045:depth,32,1),p=panel.attributes.position;
+   for(let j=0;j<p.count;j++){
+    const u=p.getX(j)/post,dip=drop*(1-u*u);
+    p.setY(j,p.getY(j)-(tennis&&!tape&&p.getY(j)<0?0:dip));
+   }
+   const part=mesh(panel,tape?band:net,0,top-(tape?0:depth*.5),tape?netZ+.003:netZ);
+   part.name=tape?'net-tape':'court-net';part.castShadow=false;
+  }
+  if(tennis)box(.05,top-drop-surface,.017,cream,0,(top-drop+surface)/2,netZ);
  }
  // Each grip is a palm centre and a wrist orientation in prop space. Keep
  // the object on its carrying hand and solve both hands in the same frame.
@@ -646,25 +705,51 @@
    const bag=tool(item,'shopping-bag',p=>{
     local(new T.BoxGeometry(.23,.27,.12),clay,p,0,-.265,0);
     local(new T.TorusGeometry(.065,.008,8,24),wood,p,0,-.078,0).scale.y=1.2;
+    local(new T.BoxGeometry(.22,.006,.112),dark,p,0,-.129,0);
+    for(const side of [-1,1]){
+     local(new T.BoxGeometry(.11,.061,.005),cream,p,0,-.265,side*.06);
+     local(new T.BoxGeometry(.041,.061,.005),green,p,side*.115,-.265,0).rotation.y=Math.PI/2;
+    }
    },1);
    const hold=carry(item,bag,[1,0,.025,.053,-.27,.49-Math.PI/2]);
    updates.push(t=>hold(.397,1.218+.008*Math.sin(t*1.7+phase),.260+.021*Math.cos(t*1.7+phase),0,Math.PI/2));
   }else if(motion==='racket'){
    const racket=tool(item,'racket',p=>{
     local(new T.CylinderGeometry(.016,.014,.24,12),dark,p,0,.08,0);
-    local(new T.TorusGeometry(.12,.012,10,32),wood,p,0,.339,0).scale.y=1.25;
-    for(let j=-3;j<=3;j++){
-     const chord=Math.sqrt(.12*.12-(j*.027)**2);
-     local(new T.BoxGeometry(chord*2,.002,.003),cream,p,0,.339+j*.027*1.25,0);
+    const width=tennis?.155:.111,height=tennis?.20:.146,y=tennis?.492:.538;
+    const frame=material(tennis?'#ae4935':'#245675'),trim=material(tennis?'#efb44f':'#57c4b6');
+    local(new T.TorusGeometry(width,tennis?.014:.009,8,40),frame,p,0,y).scale.y=height/width;
+    local(new T.CylinderGeometry(.019,.019,.022,12),trim,p,0,.194);
+    if(tennis){
+     for(const side of[-1,1]){
+      const throat=local(new T.CylinderGeometry(.011,.014,.155,10),frame,p,side*.04,.259);
+      throat.rotation.z=-side*.52;
+     }
+    }else local(new T.CylinderGeometry(.007,.008,.209,10),dark,p,0,.295);
+    // Clip both sets of strings to the ellipse and batch them in one draw.
+    const grid=new T.InstancedMesh(new T.BoxGeometry(1,1,.002),cream,30),m=new T.Matrix4();
+    for(let j=-7;j<=7;j++){
+     const u=j/8,chord=2*Math.sqrt(1-u*u);
+     grid.setMatrixAt((j+7)*2,m.makeScale(width*chord,.0028,1).setPosition(0,y+height*u,0));
+     grid.setMatrixAt((j+7)*2+1,m.makeScale(.0028,height*chord,1).setPosition(width*u,y,0));
     }
+    p.add(grid);
    },1);
-   const swing=carry(item,racket,[1,.066,0,-.03]);
+   const swing=carry(item,racket,[1,.066,0,-.03]),group=actors.length>1;
    updates.push(t=>{
     const s=Math.sin(2.8*t+phase),c=Math.cos(2.8*t+phase);
-    swing(.255+.08*s,1.445+.104*c,.496+.069*c,.20+.16*s,.31*c,-.215*s);
+    // Return outside the face. In a group angle the frame forward to
+    // clear the next player's waving hand when both turn inwards.
+    const pitch=group?.52+.10*s:.20+.16*s,yaw=.31*c-(group?.19:0);
+    swing(.317+.056*s,1.445+.104*c,.496+.069*c,pitch,yaw,-.210+.075*s);
    });
-  }else if(motion==='stretch'||motion==='dance'){
-   rounded(.92,.025,1.90,material(i%2?'#b7a6b2':'#a0b7ab'),x,.025,z);
+  }else if(motion==='stretch'){
+   // A rubber mat sits on the boards (-.02). Account for the bevel at both
+   // ends. Dancers need an uninterrupted floor to turn on.
+   const mat=rounded(1.02,.030,2.14,material(i%2?'#b7a6b2':'#88afa1'),x,0,z);
+   mat.name='yoga-mat';
+   for(const side of[-1,1])for(const stripe of [0,.042])
+     box(.929,.001,.013,cream,x,.0201,z+side*(.988-stripe));
   }else if(['write','type','read','puzzle'].includes(motion)&&!rig.seated&&set.environment!=='room'){
    desk(x,z+.9,actors.length>1?1.1:1.7);chair(x,z);rig.sit();book(x-.18,1.12,z+.68,true);
   }else if(motion==='tidy'){
@@ -714,5 +799,5 @@
    if(motion==='jog')rig.elbows.forEach((b,j)=>b.rotation.set(-1.30+.24*rig.arms[j].rotation.x,0,j?.05:-.05));
   });
  }
- return {motion,update(t){for(const fn of updates)fn(t);}};
+ return {motion,pianoBounds,update(t){for(const fn of updates)fn(t);}};
 }};})(globalThis);
